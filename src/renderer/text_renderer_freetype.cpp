@@ -46,7 +46,7 @@ bool TextRendererFreetype::Initialize() {
     FT_Library library;
     FT_Error error = FT_Init_FreeType(&library);
     if (error) {
-        log_->e("Freetype: FT_Init_FreeType() failed");
+        log_->e("TextRendererFreetype: FT_Init_FreeType() failed");
         library_ = nullptr;
         return false;
     }
@@ -175,7 +175,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
     }
 
     if (auto err = EnsureMainSlot()) {
-        log_->e("Freetype: Cannot find valid font");
+        log_->e("TextRendererFreetype: Cannot find valid font");
         return FontProviderErrorToStatus(*err);
     }
 
@@ -191,9 +191,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
             return TextRenderStatus::kCodePointNotFound;
         }
 
-        log_->w("Freetype: Main font %s doesn't contain U+%04X",
-                selected_slot->family_name.c_str(), ucs4);
-
+        // Try fallback fonts in configured font-family list
         for (size_t i = *main_slot_index_ + 1; i < font_slots_.size(); i++) {
             FontSlot& slot = font_slots_[i];
             if (slot.state == SlotState::kUnavailable) {
@@ -214,10 +212,14 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
             }
         }
 
+        // Try system fallback, if allowed by fallback policy
         if (glyph_index == 0 && fallback_policy == TextRenderFallbackPolicy::kAutoFallback) {
-            if (FontSlot* sys_slot =
-                    FindOrLoadSystemFallbackSlot(ucs4, font_slots_[*main_slot_index_].family_name, glyph_index)) {
-                selected_slot = sys_slot;
+            auto sys_slot = FindOrLoadSystemFallbackSlot(ucs4, font_family_[*main_slot_index_], glyph_index);
+            if (sys_slot.is_ok()) {
+                selected_slot = sys_slot.value();
+            } else if (sys_slot.error() != TextRenderStatus::kCodePointNotFound) {
+                log_->e("TextRendererFreetype: System fallback lookup for U+%04X failed", ucs4);
+                return sys_slot.error();
             }
         }
 
@@ -226,7 +228,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
             // unless it is a PUA codepoint which system fallback never handles
             if (fallback_policy == TextRenderFallbackPolicy::kAutoFallback || unicode::IsPrivateUseArea(ucs4)) {
                 missing_codepoints_.insert(ucs4);
-                log_->e("Freetype: Cannot find available fallback font for U+%04X", ucs4);
+                log_->e("TextRendererFreetype: Cannot find available fallback font for U+%04X", ucs4);
             }
             return TextRenderStatus::kCodePointNotFound;
         }
@@ -255,7 +257,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
     }
 
     if (FT_Set_Pixel_Sizes(face, static_cast<FT_UInt>(char_width), static_cast<FT_UInt>(char_height))) {
-        log_->e("Freetype: FT_Set_Pixel_Sizes failed");
+        log_->e("TextRendererFreetype: FT_Set_Pixel_Sizes failed");
         return TextRenderStatus::kOtherError;
     }
 
@@ -281,19 +283,19 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
     }
 
     if (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_BITMAP)) {
-        log_->e("Freetype: FT_Load_Glyph failed");
+        log_->e("TextRendererFreetype: FT_Load_Glyph failed");
         return TextRenderStatus::kOtherError;
     }
 
     // Generate glyph bitmap for filling
     ScopedHolder<FT_Glyph> glyph_image(nullptr, FT_Done_Glyph);
     if (FT_Get_Glyph(face->glyph, &glyph_image)) {
-        log_->e("Freetype: FT_Get_Glyph failed");
+        log_->e("TextRendererFreetype: FT_Get_Glyph failed");
         return TextRenderStatus::kOtherError;
     }
 
     if (FT_Glyph_To_Bitmap(&glyph_image, FT_RENDER_MODE_NORMAL, nullptr, true)) {
-        log_->e("Freetype: FT_Glyph_To_Bitmap failed");
+        log_->e("TextRendererFreetype: FT_Glyph_To_Bitmap failed");
         return TextRenderStatus::kOtherError;
     }
 
@@ -304,7 +306,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
         // Generate glyph bitmap for stroke border
         ScopedHolder<FT_Glyph> stroke_glyph(nullptr, FT_Done_Glyph);
         if (FT_Get_Glyph(face->glyph, &stroke_glyph)) {
-            log_->e("Freetype: FT_Get_Glyph failed");
+            log_->e("TextRendererFreetype: FT_Get_Glyph failed");
             return TextRenderStatus::kOtherError;
         }
 
@@ -319,7 +321,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
         FT_Glyph_StrokeBorder(&stroke_glyph, stroker, false, true);
 
         if (FT_Glyph_To_Bitmap(&stroke_glyph, FT_RENDER_MODE_NORMAL, nullptr, true)) {
-            log_->e("Freetype: FT_Glyph_To_Bitmap failed");
+            log_->e("TextRendererFreetype: FT_Glyph_To_Bitmap failed");
             return TextRenderStatus::kOtherError;
         }
 
@@ -417,6 +419,13 @@ static bool MatchFontFamilyName(FT_Face face, std::string_view family_name) {
 
 auto TextRendererFreetype::OpenFTFace(FontfaceInfo& info, FontSlot& out_slot) -> std::optional<FontProviderError> {
     bool use_memory_data = !info.font_data.empty();
+    if (!use_memory_data && info.filename.empty()) {
+        log_->w("TextRendererFreetype: Skipping font %s with neither file path nor memory data",
+                !info.postscript_name.empty() ? info.postscript_name.c_str()
+                                              : (!info.family_name.empty() ? info.family_name.c_str() : "<unknown>"));
+        return FontProviderError::kFontNotFound;
+    }
+
     std::vector<uint8_t> face_data;
     if (use_memory_data) {
         face_data = std::move(info.font_data);
@@ -446,14 +455,17 @@ auto TextRendererFreetype::OpenFTFace(FontfaceInfo& info, FontSlot& out_slot) ->
     }
 
     if (info.face_index < 0) {
-        // Negative face_index queries num_faces; match the exact subface by PostScript or family name
+        // Negative face_index queries num_faces; prefer exact PostScript match across all faces,
+        // falling back to the first family-name match only if no face matched the PostScript name
         if (info.family_name.empty() && info.postscript_name.empty()) {
-            log_->e("Freetype: Missing Family name / PostScript name for cases that face_index < 0");
+            log_->e("TextRendererFreetype: Missing Family name / PostScript name for cases that face_index < 0");
             return FontProviderError::kOtherError;
         }
 
         FT_Long num_faces = face->num_faces;
         face.Reset();
+
+        ScopedHolder<FT_Face> family_match;
 
         for (FT_Long i = 0; i < num_faces; i++) {
             ScopedHolder<FT_Face> candidate = create_face(i);
@@ -461,14 +473,24 @@ auto TextRendererFreetype::OpenFTFace(FontfaceInfo& info, FontSlot& out_slot) ->
                 return FontProviderError::kFontNotFound;
             }
 
-            const char* ps_name = FT_Get_Postscript_Name(candidate);
-            if (!info.postscript_name.empty() && ps_name && info.postscript_name == ps_name) {
-                face = std::move(candidate);
-                break;
-            } else if (!info.family_name.empty() && MatchFontFamilyName(candidate, info.family_name)) {
-                face = std::move(candidate);
-                break;
+            if (!info.postscript_name.empty()) {
+                const char* ps_name = FT_Get_Postscript_Name(candidate);
+                if (ps_name && info.postscript_name == ps_name) {
+                    face = std::move(candidate);
+                    break;
+                }
             }
+
+            if (!family_match && !info.family_name.empty() && MatchFontFamilyName(candidate, info.family_name)) {
+                family_match = std::move(candidate);
+                if (info.postscript_name.empty()) {
+                    break;
+                }
+            }
+        }
+
+        if (!face) {
+            face = std::move(family_match);
         }
 
         if (!face) {
@@ -478,7 +500,7 @@ auto TextRendererFreetype::OpenFTFace(FontfaceInfo& info, FontSlot& out_slot) ->
 
     if (!FT_IS_SCALABLE(face)) {
         // FT_LOAD_NO_BITMAP + FT_Stroker require scalable outlines
-        log_->w("Freetype: Skipping non-scalable font %s",
+        log_->w("TextRendererFreetype: Skipping non-scalable font %s",
                 face->family_name ? face->family_name : info.family_name.c_str());
         return FontProviderError::kFontNotFound;
     }
@@ -603,9 +625,10 @@ auto TextRendererFreetype::EnsureMainSlot() -> std::optional<FontProviderError> 
 
 auto TextRendererFreetype::FindOrLoadSystemFallbackSlot(uint32_t ucs4,
                                                         std::string_view base_family_name,
-                                                        FT_UInt& out_glyph_index) -> FontSlot* {
+                                                        FT_UInt& out_glyph_index)
+    -> Result<FontSlot*, TextRenderStatus> {
     if (unicode::IsPrivateUseArea(ucs4)) {
-        return nullptr;
+        return Err(TextRenderStatus::kCodePointNotFound);
     }
 
     for (auto& slot : system_fallback_slots_) {
@@ -615,23 +638,24 @@ auto TextRendererFreetype::FindOrLoadSystemFallbackSlot(uint32_t ucs4,
         FT_UInt glyph = FT_Get_Char_Index(slot.face, ucs4);
         if (glyph != 0) {
             out_glyph_index = glyph;
-            return &slot;
+            return Ok(&slot);
         }
     }
 
     auto result = font_provider_.GetFallbackFontFace(ucs4, base_family_name);
     if (result.is_err()) {
-        return nullptr;
+        return Err(result.error() == FontProviderError::kOtherError ? TextRenderStatus::kOtherError
+                                                                     : TextRenderStatus::kCodePointNotFound);
     }
 
     FontSlot loaded_slot;
     if (OpenFTFace(result.value(), loaded_slot)) {
-        return nullptr;
+        return Err(TextRenderStatus::kOtherError);
     }
 
     FT_UInt glyph = FT_Get_Char_Index(loaded_slot.face, ucs4);
     if (glyph == 0 || IsDuplicateSlot(loaded_slot)) {
-        return nullptr;
+        return Err(TextRenderStatus::kCodePointNotFound);
     }
 
     static constexpr size_t kMaxSystemFallbackSlots = 16;
@@ -641,7 +665,7 @@ auto TextRendererFreetype::FindOrLoadSystemFallbackSlot(uint32_t ucs4,
 
     system_fallback_slots_.push_back(std::move(loaded_slot));
     out_glyph_index = glyph;
-    return &system_fallback_slots_.back();
+    return Ok(&system_fallback_slots_.back());
 }
 
 }  // namespace aribcaption
