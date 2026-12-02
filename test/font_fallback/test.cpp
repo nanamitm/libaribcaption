@@ -44,6 +44,7 @@
     #ifndef NOMINMAX
         #define NOMINMAX
     #endif
+    #include <dwrite_3.h>
     #include "renderer/font_provider_directwrite.hpp"
 #endif
 #if defined(ARIBCC_IS_ANDROID)
@@ -211,6 +212,14 @@ public:
         fallback_filename_override_ = std::move(filename);
     }
 
+    void SetFallbackEmptySource(bool empty) {
+        fallback_empty_source_ = empty;
+    }
+
+    void SetFallbackFontDataOverride(std::optional<std::vector<uint8_t>> data) {
+        fallback_font_data_override_ = std::move(data);
+    }
+
     void ResetCounts() {
         get_font_calls_.clear();
         get_fallback_calls_ = 0;
@@ -264,9 +273,17 @@ public:
         } else {
             res = backing_.GetFallbackFontFace(ucs4, base_family_name);
         }
-        if (res.is_ok() && fallback_filename_override_) {
-            res.value().filename = *fallback_filename_override_;
-            res.value().font_data.clear();
+        if (res.is_ok()) {
+            if (fallback_empty_source_) {
+                res.value().filename.clear();
+                res.value().font_data.clear();
+            } else if (fallback_font_data_override_) {
+                res.value().filename.clear();
+                res.value().font_data = *fallback_font_data_override_;
+            } else if (fallback_filename_override_) {
+                res.value().filename = *fallback_filename_override_;
+                res.value().font_data.clear();
+            }
         }
         return res;
     }
@@ -285,6 +302,8 @@ private:
     std::unordered_map<uint32_t, MappedFont> codepoint_fallback_map_;
     std::optional<FontProviderError> fallback_error_;
     std::optional<std::string> fallback_filename_override_;
+    bool fallback_empty_source_ = false;
+    std::optional<std::vector<uint8_t>> fallback_font_data_override_;
     int get_fallback_calls_ = 0;
     std::string last_fallback_base_family_;
 };
@@ -535,10 +554,42 @@ void RunMockProviderTests(Context& ctx, FontProvider& backing, TextRendererType 
             proxy.SetFallbackFilenameOverride(std::nullopt);
             CHECK(DrawSingleChar(*tr, 0x3042, TextRenderFallbackPolicy::kAutoFallback) == TextRenderStatus::kOK);
             CHECK(proxy.GetFallbackCallCount() == 3);
+
+            // Empty source (no filename and no memory data) -> kCodePointNotFound and negatively cached
+            proxy.ResetCounts();
+            proxy.SetFallbackEmptySource(true);
+            {
+                auto tr_empty = TextRenderer::Create(renderer_type, ctx, proxy);
+                CHECK(tr_empty && tr_empty->Initialize());
+                tr_empty->SetFontFamily({"MockLatin"});
+                CHECK(DrawSingleChar(*tr_empty, 0x3042, TextRenderFallbackPolicy::kAutoFallback) ==
+                      TextRenderStatus::kCodePointNotFound);
+                CHECK(DrawSingleChar(*tr_empty, 0x3042, TextRenderFallbackPolicy::kAutoFallback) ==
+                      TextRenderStatus::kCodePointNotFound);
+                CHECK(proxy.GetFallbackCallCount() == 1);
+            }
+            proxy.SetFallbackEmptySource(false);
+
+            // Unsupported font format bytes -> kCodePointNotFound and negatively cached
+            proxy.ResetCounts();
+            proxy.SetFallbackFontDataOverride(std::vector<uint8_t>(4096, 0xAB));
+            {
+                auto tr_badfmt = TextRenderer::Create(renderer_type, ctx, proxy);
+                CHECK(tr_badfmt && tr_badfmt->Initialize());
+                tr_badfmt->SetFontFamily({"MockLatin"});
+                CHECK(DrawSingleChar(*tr_badfmt, 0x3042, TextRenderFallbackPolicy::kAutoFallback) ==
+                      TextRenderStatus::kCodePointNotFound);
+                CHECK(DrawSingleChar(*tr_badfmt, 0x3042, TextRenderFallbackPolicy::kAutoFallback) ==
+                      TextRenderStatus::kCodePointNotFound);
+                CHECK(proxy.GetFallbackCallCount() == 1);
+            }
+            proxy.SetFallbackFontDataOverride(std::nullopt);
         }
 
         proxy.SetFallbackError(std::nullopt);
         proxy.SetFallbackFilenameOverride(std::nullopt);
+        proxy.SetFallbackEmptySource(false);
+        proxy.SetFallbackFontDataOverride(std::nullopt);
     }
 
     // 10. System fallback draw-order independence and ResetFontFaces() cache invalidation
@@ -724,11 +775,13 @@ public:
     StaticFontProvider(std::string filename,
                        std::string family_name,
                        std::string postscript_name,
-                       int face_index)
+                       int face_index,
+                       int named_instance = 0)
         : filename_(std::move(filename)),
           family_name_(std::move(family_name)),
           postscript_name_(std::move(postscript_name)),
-          face_index_(face_index) {}
+          face_index_(face_index),
+          named_instance_(named_instance) {}
 
     FontProviderType GetType() override {
         return FontProviderType::kCoreText;
@@ -749,6 +802,7 @@ public:
         info.family_name = family_name_;
         info.postscript_name = postscript_name_;
         info.face_index = face_index_;
+        info.named_instance = named_instance_;
         info.provider_type = FontProviderType::kCoreText;
         return Ok(std::move(info));
     }
@@ -757,6 +811,7 @@ private:
     std::string family_name_;
     std::string postscript_name_;
     int face_index_ = 0;
+    int named_instance_ = 0;
 };
 
 void RunFreeTypeCollectionScanTests(Context& ctx, FontProvider& coretext_fp) {
@@ -861,6 +916,131 @@ void RunFreeTypeCollectionScanTests(Context& ctx, FontProvider& coretext_fp) {
         tr->SetFontFamily({"StaticTest"});
         CHECK(DrawSingleChar(*tr, 0x0041, TextRenderFallbackPolicy::kFailOnCodePointNotFound) ==
               TextRenderStatus::kFontNotFound);
+    }
+}
+
+bool IsVariableCoreTextFont(const FontfaceInfo& info) {
+    auto priv = static_cast<FontfaceInfoPrivateCoreText*>(info.provider_priv.get());
+    if (!priv || !priv->ct_font) {
+        return false;
+    }
+    ScopedCFRef<CFArrayRef> axes(CTFontCopyVariationAxes(priv->ct_font.get()));
+    return axes && CFArrayGetCount(axes.get()) > 0;
+}
+
+TextRenderStatus DrawSingleCharFreeType(Context& ctx,
+                                        FontProvider& fp,
+                                        const std::string& family,
+                                        uint32_t ucs4,
+                                        TextRenderFallbackPolicy policy,
+                                        Bitmap* out_bitmap) {
+    auto tr = TextRenderer::Create(TextRendererType::kFreetype, ctx, fp);
+    CHECK(tr && tr->Initialize());
+    if (!tr) {
+        return TextRenderStatus::kOtherError;
+    }
+    tr->SetLanguage(ThreeCC("jpn"));
+    tr->SetFontFamily({family});
+    return DrawSingleChar(*tr, ucs4, policy, out_bitmap);
+}
+
+// CoreText selects a named instance of a variable font by PostScript name or through system fallback.
+// FreeType must draw that instance, not the font's default instance.
+void RunFreeTypeVariableInstanceTests(Context& ctx, FontProvider& coretext_fp) {
+    printf("Running FreeType variable font instance tests (FreeType+CoreText)...\n");
+
+    constexpr auto kFailOnMissing = TextRenderFallbackPolicy::kFailOnCodePointNotFound;
+    coretext_fp.SetLanguage(ThreeCC("jpn"));
+
+    auto kefa_regular_res = coretext_fp.GetFontFace("Kefa III");
+    auto kefa_bold_res = coretext_fp.GetFontFace("KefaIII-Bold");
+    if (kefa_regular_res.is_err() || kefa_bold_res.is_err() || kefa_bold_res.value().filename.empty() ||
+        !IsVariableCoreTextFont(kefa_bold_res.value())) {
+        printf("Variable font \"Kefa III\" not available, skipped\n");
+    } else {
+        const FontfaceInfo& regular = kefa_regular_res.value();
+        const FontfaceInfo& bold = kefa_bold_res.value();
+        const int instance = bold.named_instance;
+
+        // 1. Provider reports the named instance only for non-default instances
+        CHECK(regular.named_instance == 0);
+        CHECK(bold.face_index == -1 && instance > 0);
+
+        // 2. Renderer applies named_instance after the face_index < 0 scan, same as an explicit instance index
+        Bitmap default_bmp(64, 64, PixelFormat::kRGBA8888);
+        Bitmap instance_bmp(64, 64, PixelFormat::kRGBA8888);
+        {
+            StaticFontProvider fp(bold.filename, bold.family_name, "", 0);
+            CHECK(DrawSingleCharFreeType(ctx, fp, "StaticTest", 0x1200, kFailOnMissing, &default_bmp) ==
+                  TextRenderStatus::kOK);
+        }
+        {
+            StaticFontProvider fp(bold.filename, bold.family_name, "", instance << 16);
+            CHECK(DrawSingleCharFreeType(ctx, fp, "StaticTest", 0x1200, kFailOnMissing, &instance_bmp) ==
+                  TextRenderStatus::kOK);
+        }
+        CHECK(BitmapHasNonZeroPixels(instance_bmp));
+        CHECK(!BitmapsEqual(default_bmp, instance_bmp));
+        {
+            StaticFontProvider fp(bold.filename, bold.family_name, "", -1, instance);
+            Bitmap actual(64, 64, PixelFormat::kRGBA8888);
+            CHECK(DrawSingleCharFreeType(ctx, fp, "StaticTest", 0x1200, kFailOnMissing, &actual) ==
+                  TextRenderStatus::kOK);
+            CHECK(BitmapsEqual(actual, instance_bmp));
+        }
+
+        // 3. End to end: family name draws the default instance, PostScript name draws the Bold instance
+        {
+            Bitmap actual(64, 64, PixelFormat::kRGBA8888);
+            CHECK(DrawSingleCharFreeType(ctx, coretext_fp, "Kefa III", 0x1200, kFailOnMissing, &actual) ==
+                  TextRenderStatus::kOK);
+            CHECK(BitmapsEqual(actual, default_bmp));
+        }
+        {
+            Bitmap actual(64, 64, PixelFormat::kRGBA8888);
+            CHECK(DrawSingleCharFreeType(ctx, coretext_fp, "KefaIII-Bold", 0x1200, kFailOnMissing, &actual) ==
+                  TextRenderStatus::kOK);
+            CHECK(BitmapsEqual(actual, instance_bmp));
+        }
+
+        // 4. System fallback from Hiragino Sans W4 picks the Bold instance (fallback choice is OS-dependent)
+        auto fallback_res = coretext_fp.GetFallbackFontFace(0x1200, "Hiragino Sans W4");
+        if (fallback_res.is_ok() && fallback_res.value().postscript_name == bold.postscript_name) {
+            CHECK(fallback_res.value().named_instance == instance);
+            Bitmap actual(64, 64, PixelFormat::kRGBA8888);
+            CHECK(DrawSingleCharFreeType(ctx, coretext_fp, "Hiragino Sans W4", 0x1200,
+                                         TextRenderFallbackPolicy::kAutoFallback, &actual) == TextRenderStatus::kOK);
+            CHECK(BitmapsEqual(actual, instance_bmp));
+        } else {
+            printf("System fallback for U+1200 is not \"%s\", skipped\n", bold.postscript_name.c_str());
+        }
+    }
+
+    // 5. CoreText's instance PostScript name (STIXTwoText_Bold) differs from FreeType's (STIXTwoTextRoman-Bold)
+    auto stix_res = coretext_fp.GetFontFace("STIXTwoText-Bold");
+    if (stix_res.is_err() || stix_res.value().filename.empty() || !IsVariableCoreTextFont(stix_res.value())) {
+        printf("Variable font \"STIX Two Text\" not available, skipped\n");
+    } else {
+        const FontfaceInfo& stix = stix_res.value();
+        CHECK(stix.face_index == -1 && stix.named_instance > 0);
+
+        Bitmap default_bmp(64, 64, PixelFormat::kRGBA8888);
+        Bitmap instance_bmp(64, 64, PixelFormat::kRGBA8888);
+        Bitmap actual(64, 64, PixelFormat::kRGBA8888);
+        {
+            StaticFontProvider fp(stix.filename, stix.family_name, "", 0);
+            CHECK(DrawSingleCharFreeType(ctx, fp, "StaticTest", 0x0041, kFailOnMissing, &default_bmp) ==
+                  TextRenderStatus::kOK);
+        }
+        {
+            StaticFontProvider fp(stix.filename, stix.family_name, "", stix.named_instance << 16);
+            CHECK(DrawSingleCharFreeType(ctx, fp, "StaticTest", 0x0041, kFailOnMissing, &instance_bmp) ==
+                  TextRenderStatus::kOK);
+        }
+        CHECK(!BitmapsEqual(default_bmp, instance_bmp));
+        CHECK(DrawSingleCharFreeType(ctx, coretext_fp, "STIXTwoText-Bold", 0x0041, kFailOnMissing, &actual) ==
+              TextRenderStatus::kOK);
+        CHECK(BitmapsEqual(actual, instance_bmp));
     }
 }
 #endif
@@ -1811,6 +1991,63 @@ void RunDirectWriteTests(Context& ctx) {
         }
     }
 }
+
+uint64_t BitmapAlphaSum(const Bitmap& bmp) {
+    uint64_t sum = 0;
+    for (int y = 0; y < bmp.height(); y++) {
+        for (int x = 0; x < bmp.width(); x++) {
+            sum += bmp.GetPixelAt(x, y)->a;
+        }
+    }
+    return sum;
+}
+
+// Windows 11's "Noto Sans JP" is a variable font whose default instance is Thin. face_index must carry
+// the named instance DirectWrite selected, otherwise FreeType draws the default instance.
+void RunDirectWriteVariableInstanceTests(Context& ctx) {
+    printf("Running DirectWrite variable font instance tests...\n");
+
+    FontProviderDirectWrite fp(ctx);
+    bool fp_ok = fp.Initialize();
+    CHECK(fp_ok);
+    if (!fp_ok) {
+        return;
+    }
+    fp.SetLanguage(ThreeCC("jpn"));
+
+    auto res = fp.GetFontFace("Noto Sans JP");
+    ComPtr<IDWriteFontFace5> fontface5;
+    if (res.is_err() ||
+        FAILED(static_cast<FontfaceInfoPrivateDirectWrite*>(res.value().provider_priv.get())->fontface.As(&fontface5)) ||
+        !fontface5->HasVariations()) {
+        printf("Variable font \"Noto Sans JP\" not available, skipped\n");
+        return;
+    }
+    CHECK((res.value().face_index >> 16) != 0);
+
+#if defined(ARIBCC_USE_FREETYPE)
+    // Same instance in both renderers, so only rasterization may differ (about 0.4 when FreeType draws Thin)
+    const TextRendererType renderer_types[2] = {TextRendererType::kFreetype, TextRendererType::kDirectWrite};
+    uint64_t ink[2] = {};
+    for (int i = 0; i < 2; i++) {
+        auto tr = TextRenderer::Create(renderer_types[i], ctx, fp);
+        CHECK(tr && tr->Initialize());
+        if (!tr) {
+            return;
+        }
+        tr->SetLanguage(ThreeCC("jpn"));
+        tr->SetFontFamily({"Noto Sans JP"});
+        Bitmap bmp(64, 64, PixelFormat::kRGBA8888);
+        CHECK(DrawSingleChar(*tr, 0x6C38, TextRenderFallbackPolicy::kFailOnCodePointNotFound, &bmp) ==
+              TextRenderStatus::kOK);
+        ink[i] = BitmapAlphaSum(bmp);
+    }
+    printf("U+6C38 ink FreeType/DirectWrite: %llu / %llu\n",
+           static_cast<unsigned long long>(ink[0]),
+           static_cast<unsigned long long>(ink[1]));
+    CHECK(ink[1] > 0 && ink[0] * 5 >= ink[1] * 4 && ink[0] * 4 <= ink[1] * 5);
+#endif
+}
 #endif
 
 #if defined(ARIBCC_IS_ANDROID) && defined(ARIBCC_USE_FREETYPE)
@@ -2108,6 +2345,106 @@ void RunFontconfigDrawOrderTests(Context& ctx) {
 }
 #endif
 
+#if defined(ARIBCC_USE_FREETYPE) && defined(ARIBCC_USE_CORETEXT)
+void RunFreeTypeUnusableFallbackTests(Context& ctx) {
+    printf("Running FreeType+CoreText unusable-fallback tests...\n");
+
+    auto fp = FontProvider::Create(FontProviderType::kCoreText, ctx);
+    CHECK(fp && fp->Initialize());
+    if (!fp) {
+        return;
+    }
+    fp->SetLanguage(ThreeCC("eng"));
+    auto fb = fp->GetFallbackFontFace(0x2B55, "sans-serif");
+    if (fb.is_err() || fb.value().family_name != "Apple Color Emoji") {
+        return;
+    }
+
+    // 1. TextRendererFreetype returns kCodePointNotFound (not kOtherError) on repeated draws
+    {
+        auto tr = TextRenderer::Create(TextRendererType::kFreetype, ctx, *fp);
+        CHECK(tr && tr->Initialize());
+        tr->SetLanguage(ThreeCC("eng"));
+        tr->SetFontFamily({"sans-serif"});
+        CHECK(DrawSingleChar(*tr, 0x2B55, TextRenderFallbackPolicy::kAutoFallback) ==
+              TextRenderStatus::kCodePointNotFound);
+        CHECK(DrawSingleChar(*tr, 0x2B55, TextRenderFallbackPolicy::kAutoFallback) ==
+              TextRenderStatus::kCodePointNotFound);
+    }
+
+    auto make_region = [](uint32_t cp, int y) {
+        CaptionRegion region;
+        region.x = 60;
+        region.y = y;
+        region.width = 80;
+        region.height = 80;
+
+        CaptionChar ch;
+        ch.type = CaptionCharType::kText;
+        ch.codepoint = cp;
+        ch.x = 60;
+        ch.y = y;
+        ch.char_width = 36;
+        ch.char_height = 36;
+        ch.char_horizontal_spacing = 4;
+        ch.char_vertical_spacing = 24;
+        ch.char_horizontal_scale = 1.0f;
+        ch.char_vertical_scale = 1.0f;
+        ch.text_color = kWhite;
+        ch.back_color = ColorRGBA(0, 0, 0, 128);
+        region.chars.push_back(ch);
+        return region;
+    };
+
+    // 2. RegionRenderer returns kCodePointNotFound for a region containing only U+2B55
+    {
+        RegionRenderer rr(ctx);
+        CHECK(rr.Initialize(FontProviderType::kCoreText, TextRendererType::kFreetype));
+        rr.SetFontLanguage(ThreeCC("eng"));
+        rr.SetFontFamily({"sans-serif"});
+        rr.SetOriginalPlaneSize(960, 540);
+        rr.SetTargetCaptionAreaRect(aribcaption::Rect(0, 0, 960, 540));
+
+        std::unordered_map<uint32_t, DRCS> empty_drcs;
+        auto rendered = rr.RenderCaptionRegion(make_region(0x2B55, 60), empty_drcs);
+        CHECK(rendered.is_err() && rendered.error() == RegionRenderError::kCodePointNotFound);
+    }
+
+    // 3. Renderer skips the U+2B55 region cleanly instead of failing the caption with kError
+    {
+        Renderer renderer(ctx);
+        CHECK(renderer.Initialize(CaptionType::kCaption, FontProviderType::kCoreText, TextRendererType::kFreetype));
+        CHECK(renderer.SetFrameSize(960, 540));
+        CHECK(renderer.SetDefaultFontFamily({"sans-serif"}, true));
+
+        Caption cap_only;
+        cap_only.pts = 1000;
+        cap_only.wait_duration = DURATION_INDEFINITE;
+        cap_only.plane_width = 960;
+        cap_only.plane_height = 540;
+        cap_only.iso6392_language_code = ThreeCC("eng");
+        cap_only.regions.push_back(make_region(0x2B55, 60));
+        CHECK(renderer.AppendCaption(std::move(cap_only)));
+
+        RenderResult result;
+        CHECK(renderer.Render(1000, result) == RenderStatus::kNoImage);
+
+        Caption cap_mixed;
+        cap_mixed.pts = 2000;
+        cap_mixed.wait_duration = DURATION_INDEFINITE;
+        cap_mixed.plane_width = 960;
+        cap_mixed.plane_height = 540;
+        cap_mixed.iso6392_language_code = ThreeCC("eng");
+        cap_mixed.regions.push_back(make_region(0x2B55, 60));
+        cap_mixed.regions.push_back(make_region(0x0041, 160));
+        CHECK(renderer.AppendCaption(std::move(cap_mixed)));
+
+        CHECK(renderer.Render(2000, result) == RenderStatus::kGotImage);
+        CHECK(result.images.size() == 1);
+    }
+}
+#endif
+
 }  // namespace
 
 int main() {
@@ -2143,6 +2480,7 @@ int main() {
         RunRealPlatformTests(ctx, FontProviderType::kDirectWrite, TextRendererType::kDirectWrite, "DirectWrite",
                              expect_os_fallback);
         RunDirectWriteTests(ctx);
+        RunDirectWriteVariableInstanceTests(ctx);
     }
 #endif
 
@@ -2154,8 +2492,10 @@ int main() {
         if (fp) {
             RunMockProviderTests(ctx, *fp, TextRendererType::kFreetype, "FreeType+CoreText");
             RunFreeTypeCollectionScanTests(ctx, *fp);
+            RunFreeTypeVariableInstanceTests(ctx, *fp);
         }
         RunRealPlatformTests(ctx, FontProviderType::kCoreText, TextRendererType::kFreetype, "FreeType+CoreText", true);
+        RunFreeTypeUnusableFallbackTests(ctx);
     }
     #endif
 
