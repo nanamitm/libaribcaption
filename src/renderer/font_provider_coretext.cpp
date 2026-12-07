@@ -31,7 +31,6 @@
 #include "base/cfstr_helper.hpp"
 #include "base/language_code.hpp"
 #include "base/scoped_cfref.hpp"
-#include "base/scoped_holder.hpp"
 #include "base/unicode_helper.hpp"
 #include "base/utf_helper.hpp"
 #include "renderer/font_provider_coretext.hpp"
@@ -213,7 +212,8 @@ static int FindNamedInstance(CTFontRef ct_font) {
     return 0;
 }
 
-static auto BuildFontfaceInfo(ScopedCFRef<CTFontRef> ct_font) -> Result<FontfaceInfo, FontProviderError> {
+static auto BuildFontfaceInfo(ScopedCFRef<CTFontRef> ct_font, bool reject_last_resort = false)
+    -> Result<FontfaceInfo, FontProviderError> {
     ScopedCFRef<CTFontDescriptorRef> ct_font_descriptor(CTFontCopyFontDescriptor(ct_font.get()));
 
     std::string filename;
@@ -250,9 +250,16 @@ static auto BuildFontfaceInfo(ScopedCFRef<CTFontRef> ct_font) -> Result<Fontface
         return Err(FontProviderError::kOtherError);
     }
 
+    std::string family_name = cfstr::CFStringToStdString(cf_family_name.get());
+    std::string postscript_name = cfstr::CFStringToStdString(cf_postscript_name.get());
+    if (reject_last_resort &&
+        (family_name == ".LastResort" || family_name == "LastResort" || postscript_name == "LastResort")) {
+        return Err(FontProviderError::kCodePointNotFound);
+    }
+
     FontfaceInfo info;
-    info.family_name = cfstr::CFStringToStdString(cf_family_name.get());
-    info.postscript_name = cfstr::CFStringToStdString(cf_postscript_name.get());
+    info.family_name = std::move(family_name);
+    info.postscript_name = std::move(postscript_name);
     info.filename = std::move(filename);
     info.face_index = -1;
     info.named_instance = FindNamedInstance(ct_font.get());
@@ -354,14 +361,7 @@ auto FontProviderCoreText::GetFallbackFontFace(uint32_t ucs4, std::string_view b
         return Err(FontProviderError::kCodePointNotFound);
     }
 
-    auto info_result = BuildFontfaceInfo(std::move(fallback_font));
-    if (info_result.is_ok()) {
-        const FontfaceInfo& info = info_result.value();
-        if (info.family_name == ".LastResort" || info.family_name == "LastResort" || info.postscript_name == "LastResort") {
-            info_result = Err(FontProviderError::kCodePointNotFound);
-        }
-    }
-    return info_result;
+    return BuildFontfaceInfo(std::move(fallback_font), true);
 }
 
 }  // namespace aribcaption
