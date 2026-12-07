@@ -249,8 +249,18 @@ auto TextRendererCoreText::DrawChar(TextRenderContext& render_ctx, int target_x,
 
     // Scale character correctly if char_width is different from char_height
     // Do not do horizontal scaling if the character is halfwidth already
+    CGFloat horizontal_scale = 1.0f;
     if (char_width != char_height && !needless_horizontal_scaling) {
-        CGFloat horizontal_scale = static_cast<CGFloat>(char_width) / static_cast<CGFloat>(char_height);
+        horizontal_scale = static_cast<CGFloat>(char_width) / static_cast<CGFloat>(char_height);
+    } else if (needless_horizontal_scaling) {
+        // Proportional fonts (e.g. Noto Sans JP) have Latin glyphs wider than the halfwidth cell,
+        // which would overlap the next character. Shrink such glyphs horizontally to fit the cell.
+        double advance = CTFontGetAdvancesForGlyphs(ctfont, kCTFontOrientationHorizontal, &glyphs[0], nullptr, 1);
+        if (advance > static_cast<double>(char_width)) {
+            horizontal_scale = static_cast<CGFloat>(static_cast<double>(char_width) / advance);
+        }
+    }
+    if (horizontal_scale != 1.0f) {
         CGContextTranslateCTM(ctx.get(), origin.x, origin.y);
         CGContextScaleCTM(ctx.get(), horizontal_scale, 1.0f);
         CGContextTranslateCTM(ctx.get(), -origin.x, -origin.y);

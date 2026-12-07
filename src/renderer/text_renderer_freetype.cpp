@@ -16,6 +16,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <cstdint>
@@ -241,7 +242,9 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
 
     // If aspect_ratio is 0.5 (1:2), this should be MSZ (Middle size)
     bool is_requesting_halfwidth = floating::AlmostEquals(aspect_ratio, 0.5f, 0.05f);
-    if (is_requesting_halfwidth && unicode::IsHalfwidthCharacter(ucs4)) {
+    bool needless_horizontal_scaling = is_requesting_halfwidth && unicode::IsHalfwidthCharacter(ucs4);
+    int cell_width = char_width;
+    if (needless_horizontal_scaling) {
         // Do not do horizontal scaling since the character is halfwidth already
         char_width = char_height;
     }
@@ -264,7 +267,26 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
         return TextRenderStatus::kOtherError;
     }
 
-    int baseline = static_cast<int>(face->size->metrics.ascender >> 6);
+    // A halfwidth character is drawn unscaled, but proportional fonts (e.g. Noto Sans JP) have
+    // Latin glyphs wider than the halfwidth cell, which would overlap the next character.
+    // Shrink such glyphs horizontally to fit the cell.
+    if (needless_horizontal_scaling) {
+        if (FT_Load_Glyph(face, glyph_index, FT_LOAD_NO_BITMAP)) {
+            log_->e("TextRendererFreetype: FT_Load_Glyph failed");
+            return TextRenderStatus::kOtherError;
+        }
+        FT_Pos advance = face->glyph->advance.x;  // 26.6 fixed point pixels
+        FT_Pos cell_advance = static_cast<FT_Pos>(cell_width) * 64;
+        if (advance > cell_advance) {
+            char_width = std::max(1, static_cast<int>(static_cast<FT_Pos>(char_height) * cell_advance / advance));
+            if (FT_Set_Pixel_Sizes(face, static_cast<FT_UInt>(char_width), static_cast<FT_UInt>(char_height))) {
+                log_->e("TextRendererFreetype: FT_Set_Pixel_Sizes failed");
+                return TextRenderStatus::kOtherError;
+            }
+        }
+    }
+
+    int baseline =static_cast<int>(face->size->metrics.ascender >> 6);
     int ascender = static_cast<int>(face->size->metrics.ascender >> 6);
     int descender = static_cast<int>(face->size->metrics.descender >> 6);
     int underline = static_cast<int>(FT_MulFix(face->underline_position, face->size->metrics.x_scale) >> 6);
