@@ -628,6 +628,13 @@ auto TextRendererDirectWrite::TryDrawCharWithSlot(TextRenderContext& render_ctx,
         return TextRenderStatus::kOtherError;
     }
 
+    // A halfwidth character is drawn unscaled, but proportional fonts (e.g. Noto Sans JP) have
+    // Latin glyphs wider than the halfwidth cell, which would overlap the next character.
+    // Shrink such glyphs horizontally to fit the cell.
+    if (needless_horizontal_scaling && metrics.widthIncludingTrailingWhitespace > static_cast<float>(char_width)) {
+        horizontal_scale = static_cast<float>(char_width) / metrics.widthIncludingTrailingWhitespace;
+    }
+
     // Check if the font has a half width glyph for this character.
     if (replace_msz_halfwidth_glyph_ && is_requesting_halfwidth) {
         ComPtr<IDWriteTypography> typography;
