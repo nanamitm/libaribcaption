@@ -58,7 +58,7 @@ public:
         if (n == 0) {
             return nullptr;
         }
-        if (n > std::numeric_limits<size_type>::max() / sizeof(T)) {
+        if (n > (std::numeric_limits<size_type>::max)() / sizeof(T)) {
             throw std::bad_alloc();
         }
         size_t size = n * sizeof(T);

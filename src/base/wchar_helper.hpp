@@ -32,7 +32,7 @@ namespace internal {
 
 ALWAYS_INLINE std::wstring u8_to_wide(const char* u8, size_t len) {
     std::wstring wide_result;
-    if (!u8 || len == 0 || len > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    if (!u8 || len == 0 || len > static_cast<size_t>((std::numeric_limits<int>::max)())) {
         return wide_result;
     }
     int required_length = MultiByteToWideChar(CP_UTF8,
@@ -60,7 +60,7 @@ ALWAYS_INLINE std::wstring u8_to_wide(const char* u8, size_t len) {
 
 ALWAYS_INLINE std::string wide_to_u8(const wchar_t* wide, size_t len) {
     std::string u8_result;
-    if (!wide || len == 0 || len > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    if (!wide || len == 0 || len > static_cast<size_t>((std::numeric_limits<int>::max)())) {
         return u8_result;
     }
     int required_length = WideCharToMultiByte(CP_UTF8,

@@ -40,7 +40,7 @@ namespace aribcaption {
 
 static void* aligned_malloc_generic(size_t size, size_t alignment) {
     size_t extra = (alignment - 1) + sizeof(void*);
-    if (size > std::numeric_limits<size_t>::max() - extra) {
+    if (size > (std::numeric_limits<size_t>::max)() - extra) {
         return nullptr;
     }
     void* ptr = malloc(size + extra);
