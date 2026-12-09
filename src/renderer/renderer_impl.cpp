@@ -19,6 +19,7 @@
 #include <cmath>
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include "aribcaption/context.hpp"
 #include "renderer/alphablend.hpp"
 #include "renderer/bitmap.hpp"
@@ -32,12 +33,35 @@ RendererImpl::RendererImpl(Context& context)
 
 RendererImpl::~RendererImpl() = default;
 
+static int64_t SafePtsDiff(int64_t later_pts, int64_t earlier_pts) {
+    uint64_t diff = static_cast<uint64_t>(later_pts) - static_cast<uint64_t>(earlier_pts);
+    if (diff >= static_cast<uint64_t>(DURATION_INDEFINITE)) {
+        return DURATION_INDEFINITE;
+    }
+    return static_cast<int64_t>(diff);
+}
+
+static bool IsCaptionTimedOut(int64_t pts, const Caption& caption) {
+    if (pts < caption.pts) {
+        return true;
+    }
+    if (caption.wait_duration == DURATION_INDEFINITE) {
+        return false;
+    }
+    if (caption.wait_duration <= 0) {
+        return true;
+    }
+    uint64_t elapsed = static_cast<uint64_t>(pts) - static_cast<uint64_t>(caption.pts);
+    return elapsed >= static_cast<uint64_t>(caption.wait_duration);
+}
+
 bool RendererImpl::Initialize(CaptionType caption_type,
                               FontProviderType font_provider_type,
                               TextRendererType text_renderer_type) {
     expected_caption_type_ = caption_type;
     LoadDefaultFontFamilies();
-    return region_renderer_.Initialize(font_provider_type, text_renderer_type);
+    initialized_ = region_renderer_.Initialize(font_provider_type, text_renderer_type);
+    return initialized_;
 }
 
 void RendererImpl::LoadDefaultFontFamilies() {
@@ -113,8 +137,11 @@ void RendererImpl::SetMergeRegionImages(bool merge) {
 }
 
 bool RendererImpl::SetDefaultFontFamily(const std::vector<std::string>& font_family, bool force_default) {
+    if (!SetLanguageSpecificFontFamily(0, font_family)) {
+        return false;
+    }
     force_default_font_family_ = force_default;
-    return SetLanguageSpecificFontFamily(0, font_family);
+    return true;
 }
 
 bool RendererImpl::SetLanguageSpecificFontFamily(uint32_t language_code, const std::vector<std::string>& font_family) {
@@ -147,7 +174,9 @@ bool RendererImpl::SetFrameSize(int frame_width, int frame_height) {
     frame_height_ = frame_height;
     frame_size_inited_ = true;
 
-    SetMargins(margin_top_, margin_bottom_, margin_left_, margin_right_);
+    if (!SetMargins(margin_top_, margin_bottom_, margin_left_, margin_right_)) {
+        SetMargins(0, 0, 0, 0);
+    }
 
     return true;
 }
@@ -158,13 +187,17 @@ bool RendererImpl::SetMargins(int top, int bottom, int left, int right) {
         return false;
     }
 
-    int video_width = frame_width_ - left - right;
-    int video_height = frame_height_ - top - bottom;
+    int64_t video_width64 = static_cast<int64_t>(frame_width_) - static_cast<int64_t>(left) - static_cast<int64_t>(right);
+    int64_t video_height64 = static_cast<int64_t>(frame_height_) - static_cast<int64_t>(top) - static_cast<int64_t>(bottom);
 
-    if (video_width < 0 || video_height < 0) {
-        log_->e("RendererImpl: Invalid margins, video area size attempts to be < 0");
+    if (video_width64 < 0 || video_height64 < 0 ||
+            video_width64 > std::numeric_limits<int>::max() ||
+            video_height64 > std::numeric_limits<int>::max()) {
+        log_->e("RendererImpl: Invalid margins, video area size out of range");
         return false;
     }
+    int video_width = static_cast<int>(video_width64);
+    int video_height = static_cast<int>(video_height64);
 
     if (margin_top_ != top || margin_bottom_ != bottom || margin_left_ != left || margin_right_ != right) {
         InvalidatePrevRenderedImages();
@@ -186,14 +219,24 @@ bool RendererImpl::SetMargins(int top, int bottom, int left, int right) {
 }
 
 void RendererImpl::SetStoragePolicy(CaptionStoragePolicy policy, std::optional<size_t> upper_limit) {
-    storage_policy_ = policy;
-
     if (policy == CaptionStoragePolicy::kUpperLimitCount) {
-        assert(upper_limit.has_value());
+        if (!upper_limit.has_value()) {
+            log_->e("RendererImpl: upper_limit is required for kUpperLimitCount");
+            assert(upper_limit.has_value());
+            return;
+        }
+        storage_policy_ = policy;
         upper_limit_count_ = upper_limit.value();
     } else if (policy == CaptionStoragePolicy::kUpperLimitDuration) {
-        assert(upper_limit.has_value());
+        if (!upper_limit.has_value()) {
+            log_->e("RendererImpl: upper_limit is required for kUpperLimitDuration");
+            assert(upper_limit.has_value());
+            return;
+        }
+        storage_policy_ = policy;
         upper_limit_duration_ = upper_limit.value();
+    } else {
+        storage_policy_ = policy;
     }
 }
 
@@ -210,18 +253,24 @@ bool RendererImpl::AppendCaption(const Caption& caption) {
     if (captions_.empty()) {
         captions_.emplace(pts, caption);
     } else {
-        auto prev = captions_.lower_bound(pts - 1);
-        if (prev == captions_.end() || (prev != captions_.begin() && prev->first > pts - 1)) {
-            --prev;
-        }
+        auto [inserted, _] = captions_.insert_or_assign(pts, caption);
 
         // Correct previous caption's duration
-        if (prev->first < pts && prev->second.wait_duration == DURATION_INDEFINITE) {
-            Caption& prev_caption = prev->second;
-            prev_caption.wait_duration = pts - prev_caption.pts;
+        if (inserted != captions_.begin()) {
+            auto prev = std::prev(inserted);
+            if (prev->second.wait_duration == DURATION_INDEFINITE) {
+                prev->second.wait_duration = SafePtsDiff(pts, prev->second.pts);
+                if (has_prev_rendered_caption_ && prev_rendered_caption_pts_ == prev->second.pts) {
+                    prev_rendered_caption_duration_ = prev->second.wait_duration;
+                }
+            }
         }
 
-        captions_.insert_or_assign(std::next(prev), pts, caption);
+        // Correct inserted caption's duration if a later caption already exists
+        auto next = std::next(inserted);
+        if (next != captions_.end() && inserted->second.wait_duration == DURATION_INDEFINITE) {
+            inserted->second.wait_duration = SafePtsDiff(next->first, inserted->second.pts);
+        }
     }
 
     if (pts <= prev_rendered_caption_pts_) {
@@ -245,18 +294,24 @@ bool RendererImpl::AppendCaption(Caption&& caption) {
     if (captions_.empty()) {
         captions_.emplace(pts, std::move(caption));
     } else {
-        auto prev = captions_.lower_bound(pts - 1);
-        if (prev == captions_.end() || (prev != captions_.begin() && prev->first > pts - 1)) {
-            --prev;
-        }
+        auto [inserted, _] = captions_.insert_or_assign(pts, std::move(caption));
 
         // Correct previous caption's duration
-        if (prev->first < pts && prev->second.wait_duration == DURATION_INDEFINITE) {
-            Caption& prev_caption = prev->second;
-            prev_caption.wait_duration = pts - prev_caption.pts;
+        if (inserted != captions_.begin()) {
+            auto prev = std::prev(inserted);
+            if (prev->second.wait_duration == DURATION_INDEFINITE) {
+                prev->second.wait_duration = SafePtsDiff(pts, prev->second.pts);
+                if (has_prev_rendered_caption_ && prev_rendered_caption_pts_ == prev->second.pts) {
+                    prev_rendered_caption_duration_ = prev->second.wait_duration;
+                }
+            }
         }
 
-        captions_.insert_or_assign(std::next(prev), pts, std::move(caption));
+        // Correct inserted caption's duration if a later caption already exists
+        auto next = std::next(inserted);
+        if (next != captions_.end() && inserted->second.wait_duration == DURATION_INDEFINITE) {
+            inserted->second.wait_duration = SafePtsDiff(next->first, inserted->second.pts);
+        }
     }
 
     if (pts <= prev_rendered_caption_pts_) {
@@ -291,7 +346,13 @@ void RendererImpl::CleanupCaptionsIfNecessary() {
             return;
         }
         int64_t last_caption_pts = captions_.rbegin()->first;
-        int64_t erase_end_pts = last_caption_pts - static_cast<int64_t>(upper_limit_duration_);
+        uint64_t limit = static_cast<uint64_t>(upper_limit_duration_);
+        uint64_t max_sub = static_cast<uint64_t>(last_caption_pts) -
+                           static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
+        if (limit > max_sub) {
+            return;
+        }
+        int64_t erase_end_pts = static_cast<int64_t>(static_cast<uint64_t>(last_caption_pts) - limit);
         auto erase_end = captions_.lower_bound(erase_end_pts);
         if (erase_end != captions_.end() && erase_end != captions_.begin()) {
             captions_.erase(captions_.begin(), erase_end);
@@ -300,7 +361,7 @@ void RendererImpl::CleanupCaptionsIfNecessary() {
 }
 
 RenderStatus RendererImpl::TryRender(int64_t pts) {
-    if (!frame_size_inited_ || !margins_inited_) {
+    if (!initialized_ || !frame_size_inited_ || !margins_inited_) {
         return RenderStatus::kError;
     }
 
@@ -314,7 +375,7 @@ RenderStatus RendererImpl::TryRender(int64_t pts) {
     }
 
     Caption& caption = iter->second;
-    if (pts < caption.pts || (caption.wait_duration != DURATION_INDEFINITE && pts >= caption.pts + caption.wait_duration)) {
+    if (IsCaptionTimedOut(pts, caption)) {
         // Timeout
         return RenderStatus::kNoImage;
     }
@@ -334,8 +395,8 @@ RenderStatus RendererImpl::TryRender(int64_t pts) {
 }
 
 RenderStatus RendererImpl::Render(int64_t pts, RenderResult& out_result) {
-    if (!frame_size_inited_ || !margins_inited_) {
-        assert(frame_size_inited_ && margins_inited_ && "Frame size / margins must be indicated first");
+    if (!initialized_ || !frame_size_inited_ || !margins_inited_) {
+        assert(initialized_ && frame_size_inited_ && margins_inited_ && "Renderer/Frame size/margins must be indicated first");
         return RenderStatus::kError;
     }
 
@@ -354,7 +415,7 @@ RenderStatus RendererImpl::Render(int64_t pts, RenderResult& out_result) {
     }
 
     Caption& caption = iter->second;
-    if (pts < caption.pts || (caption.wait_duration != DURATION_INDEFINITE && pts >= caption.pts + caption.wait_duration)) {
+    if (IsCaptionTimedOut(pts, caption)) {
         // Timeout
         InvalidatePrevRenderedImages();
         return RenderStatus::kNoImage;

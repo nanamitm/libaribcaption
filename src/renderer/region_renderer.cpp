@@ -27,16 +27,23 @@ namespace aribcaption {
 RegionRenderer::RegionRenderer(Context& context) : context_(context), log_(GetContextLogger(context)) {}
 
 bool RegionRenderer::Initialize(FontProviderType font_provider_type, TextRendererType text_renderer_type) {
+    text_renderer_.reset();
+    font_provider_.reset();
+
     font_provider_ = FontProvider::Create(font_provider_type, context_);
-    if (!font_provider_->Initialize()) {
+    if (!font_provider_ || !font_provider_->Initialize()) {
+        font_provider_.reset();
         return false;
     }
 
     text_renderer_ = TextRenderer::Create(text_renderer_type, context_, *font_provider_);
-    if (!text_renderer_->Initialize()) {
+    if (!text_renderer_ || !text_renderer_->Initialize()) {
+        text_renderer_.reset();
+        font_provider_.reset();
         return false;
     }
 
+    text_renderer_->SetReplaceMSZHalfWidthGlyph(replace_msz_halfwidth_glyph_);
     return true;
 }
 
@@ -77,7 +84,7 @@ void RegionRenderer::SetTargetCaptionAreaRect(const Rect& rect) {
 }
 
 void RegionRenderer::SetStrokeWidth(float dots) {
-    if (dots >= 0.0f) {
+    if (std::isfinite(dots) && dots >= 0.0f) {
         stroke_width_ = dots;
     }
 }
@@ -95,8 +102,10 @@ void RegionRenderer::SetForceNoBackground(bool force_no_background) {
 }
 
 void RegionRenderer::SetReplaceMSZHalfWidthGlyph(bool replace) {
-    assert(text_renderer_);
-    text_renderer_->SetReplaceMSZHalfWidthGlyph(replace);
+    replace_msz_halfwidth_glyph_ = replace;
+    if (text_renderer_) {
+        text_renderer_->SetReplaceMSZHalfWidthGlyph(replace);
+    }
 }
 
 auto RegionRenderer::RenderCaptionRegion(const CaptionRegion& region,
@@ -175,12 +184,16 @@ auto RegionRenderer::RenderCaptionRegion(const CaptionRegion& region,
         int char_y = ScaleY((float)(ch.y - region.y) + (float)ch.char_vertical_spacing * ch.char_vertical_scale / 2);
         int char_width = ScaleWidth((float)ch.char_width * ch.char_horizontal_scale);
         int char_height = ScaleHeight((float)ch.char_height * ch.char_vertical_scale);
-        float aspect_ratio = ((float)ch.char_width * ch.char_horizontal_scale) /
-                             ((float)ch.char_height * ch.char_vertical_scale);
 
         if (char_width < 2 || char_height < 2) {
             continue;  // Too small, skip
         }
+
+        float scaled_char_height = (float)ch.char_height * ch.char_vertical_scale;
+        if (scaled_char_height <= 0.0f) {
+            continue;
+        }
+        float aspect_ratio = ((float)ch.char_width * ch.char_horizontal_scale) / scaled_char_height;
 
         CaptionCharType type = ch.type;
         CharStyle style = ch.style;
