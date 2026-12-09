@@ -26,6 +26,11 @@ if(NOT ARIBCC_USE_FONTCONFIG)
     find_package(Fontconfig)
 endif()
 
+if(NOT FREETYPE_LIBRARIES OR NOT Fontconfig_LIBRARIES OR NOT TARGET png_writer)
+    message(STATUS "FreeType, Fontconfig or png_writer not found, skipping test_fontconfig_freetype")
+    return()
+endif()
+
 add_executable(test_fontconfig_freetype
     EXCLUDE_FROM_ALL
         test.cpp

@@ -1,0 +1,210 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Tests whose exit code reports pass/fail, plus smoke tests that must not crash.
+  # Each entry only runs if the corresponding target was built for the configuration.
+  RUN_TESTS: >-
+    test_decode
+    test_capi
+    test_alphablend_verify
+    test_render_alpha
+    test_font_fallback
+    test_drcs
+  # test_fontconfig_freetype is built but not run: it looks up a specific macOS font
+  # (Hiragino Maru Gothic ProN) and is meant for manual inspection.
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.compiler }} ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            compiler: gcc
+            cmake_args: ""
+            tests: >-
+              test_decode test_capi test_alphablend_verify test_alphablend_benchmark test_render_alpha
+              test_font_fallback test_drcs test_fontconfig_freetype test_ffmpeg test_caption2srt
+              test_caption_timeline_probe
+            install: true
+          - name: default
+            compiler: clang
+            cmake_args: ""
+            tests: >-
+              test_decode test_capi test_alphablend_verify test_render_alpha test_font_fallback
+              test_drcs test_fontconfig_freetype test_ffmpeg test_caption2srt test_caption_timeline_probe
+          - name: no-exceptions
+            compiler: gcc
+            cmake_args: "-DARIBCC_NO_EXCEPTIONS=ON"
+            tests: "test_decode test_capi test_alphablend_verify test_render_alpha test_font_fallback"
+          - name: no-exceptions
+            compiler: clang
+            cmake_args: "-DARIBCC_NO_EXCEPTIONS=ON"
+            tests: "test_decode test_capi test_alphablend_verify test_render_alpha test_font_fallback"
+          - name: no-renderer
+            compiler: gcc
+            cmake_args: "-DARIBCC_NO_RENDERER=ON"
+            tests: "test_decode test_caption2srt test_caption_timeline_probe"
+          - name: shared
+            compiler: gcc
+            cmake_args: "-DARIBCC_SHARED_LIBRARY=ON"
+            # Tests that use internal headers/symbols cannot link against the shared library.
+            tests: "test_decode test_capi test_render_alpha"
+            install: true
+          - name: embedded-freetype
+            compiler: gcc
+            cmake_args: "-DARIBCC_USE_EMBEDDED_FREETYPE=ON"
+            tests: "test_decode test_render_alpha test_font_fallback"
+    env:
+      CC: ${{ matrix.compiler == 'clang' && 'clang' || 'gcc' }}
+      CXX: ${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config \
+            libfreetype-dev libfontconfig-dev libpng-dev \
+            libavcodec-dev libavformat-dev libavutil-dev \
+            fonts-noto-cjk
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DARIBCC_BUILD_TESTS=ON
+          ${{ matrix.cmake_args }}
+
+      - name: Build library
+        run: cmake --build build --parallel
+
+      - name: Build tests
+        run: |
+          for t in ${{ matrix.tests }}; do
+            echo "::group::$t"
+            cmake --build build --parallel --target "$t"
+            echo "::endgroup::"
+          done
+
+      - name: Run tests
+        shell: bash
+        run: bash .github/scripts/run-tests.sh build "$RUN_TESTS"
+
+      - name: Install
+        if: matrix.install
+        run: |
+          cmake --install build --prefix "$PWD/install"
+          test -f install/lib/cmake/aribcaption/aribcaption-config.cmake || \
+            test -f install/lib64/cmake/aribcaption/aribcaption-config.cmake
+          PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig:$PWD/install/lib64/pkgconfig" \
+            pkg-config --cflags --libs libaribcaption
+
+  windows:
+    name: Windows MSVC ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            arch: x64
+            cmake_args: ""
+            tests: "test_decode test_alphablend_verify test_render_alpha test_font_fallback"
+          - name: Win32
+            arch: Win32
+            cmake_args: ""
+            tests: "test_decode test_alphablend_verify test_render_alpha test_font_fallback"
+          - name: x64 no-exceptions
+            arch: x64
+            cmake_args: "-DARIBCC_NO_EXCEPTIONS=ON"
+            tests: "test_decode test_alphablend_verify test_render_alpha"
+          - name: x64 embedded-freetype
+            arch: x64
+            cmake_args: "-DARIBCC_USE_FREETYPE=ON -DARIBCC_USE_EMBEDDED_FREETYPE=ON"
+            tests: "test_decode"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: microsoft/setup-msbuild@v3
+
+      - name: Configure
+        shell: bash
+        run: >-
+          cmake -S . -B build -A ${{ matrix.arch }}
+          -DARIBCC_BUILD_TESTS=ON
+          ${{ matrix.cmake_args }}
+
+      - name: Build library
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      # The test directory is added with EXCLUDE_FROM_ALL, so its projects are not part of the
+      # generated solution and "cmake --build --target" cannot locate them with the Visual Studio
+      # generator. Build each generated .vcxproj with MSBuild directly instead.
+      - name: Build tests
+        shell: bash
+        run: |
+          for t in ${{ matrix.tests }}; do
+            echo "::group::$t"
+            proj=$(find build/test -name "$t.vcxproj" | head -n 1)
+            if [ -z "$proj" ]; then
+              echo "::error::$t.vcxproj was not generated"
+              exit 1
+            fi
+            MSBuild.exe "$proj" -p:Configuration=Release -p:Platform=${{ matrix.arch }} -m -v:m -nologo
+            echo "::endgroup::"
+          done
+
+      - name: Run tests
+        shell: bash
+        run: bash .github/scripts/run-tests.sh build "$RUN_TESTS"
+
+  macos:
+    name: macOS CoreText
+    # macOS runners can sit in the queue for a long time (15+ minutes without starting
+    # has been observed), which would hold every push and pull request. Run this job
+    # only when the workflow is started manually from the Actions tab.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DARIBCC_BUILD_TESTS=ON
+
+      - name: Build library
+        run: cmake --build build --parallel
+
+      - name: Build tests
+        run: |
+          for t in test_decode test_alphablend_verify test_render_alpha test_font_fallback; do
+            echo "::group::$t"
+            cmake --build build --parallel --target "$t"
+            echo "::endgroup::"
+          done
+
+      - name: Run tests
+        run: bash .github/scripts/run-tests.sh build "$RUN_TESTS"

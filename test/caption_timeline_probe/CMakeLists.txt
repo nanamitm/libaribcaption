@@ -31,6 +31,12 @@ find_library(AVFORMAT_LIBRARY avformat)
 find_path(AVUTIL_INCLUDE_DIR libavutil/avutil.h)
 find_library(AVUTIL_LIBRARY avutil)
 
+if(NOT (AVCODEC_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVFORMAT_INCLUDE_DIR AND AVFORMAT_LIBRARY AND
+        AVUTIL_INCLUDE_DIR AND AVUTIL_LIBRARY))
+    message(STATUS "FFmpeg libraries not found, skipping test_caption_timeline_probe")
+    return()
+endif()
+
 # Directory holding the avcodec/avformat/avutil runtime DLLs matching
 # AVCODEC_LIBRARY/AVFORMAT_LIBRARY above (defaults to the vcpkg layout also
 # used by mmts-dsfilter.vcxproj's post-build step).

@@ -24,6 +24,11 @@ find_library(AVCODEC_LIBRARY avcodec)
 find_path(AVFORMAT_INCLUDE_DIR libavformat/avformat.h)
 find_library(AVFORMAT_LIBRARY avformat)
 
+if(NOT (AVCODEC_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVFORMAT_INCLUDE_DIR AND AVFORMAT_LIBRARY))
+    message(STATUS "FFmpeg libraries not found, skipping test_caption2srt")
+    return()
+endif()
+
 add_executable(test_caption2srt
     EXCLUDE_FROM_ALL
         main.cpp

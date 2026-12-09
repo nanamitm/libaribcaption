@@ -27,6 +27,12 @@ find_library(AVFORMAT_LIBRARY avformat)
 find_path(AVUTIL_INCLUDE_DIR libavutil/error.h)
 find_library(AVUTIL_LIBRARY avutil)
 
+if(NOT (AVCODEC_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVFORMAT_INCLUDE_DIR AND AVFORMAT_LIBRARY AND
+        AVUTIL_INCLUDE_DIR AND AVUTIL_LIBRARY) OR NOT TARGET png_writer)
+    message(STATUS "FFmpeg libraries or png_writer not found, skipping test_ffmpeg")
+    return()
+endif()
+
 add_executable(test_ffmpeg
     EXCLUDE_FROM_ALL
         test.cpp
