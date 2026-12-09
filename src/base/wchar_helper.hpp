@@ -21,6 +21,7 @@
 
 #include <windows.h>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include "base/always_inline.hpp"
@@ -31,6 +32,9 @@ namespace internal {
 
 ALWAYS_INLINE std::wstring u8_to_wide(const char* u8, size_t len) {
     std::wstring wide_result;
+    if (!u8 || len == 0 || len > static_cast<size_t>((std::numeric_limits<int>::max)())) {
+        return wide_result;
+    }
     int required_length = MultiByteToWideChar(CP_UTF8,
                                               0,
                                               u8,
@@ -38,19 +42,27 @@ ALWAYS_INLINE std::wstring u8_to_wide(const char* u8, size_t len) {
                                               nullptr,
                                               0);
     if (required_length > 0) {
-        wide_result.resize(required_length);
-        MultiByteToWideChar(CP_UTF8,
-                            0,
-                            u8,
-                            static_cast<int>(len),
-                            wide_result.data(),
-                            required_length);
+        wide_result.resize(static_cast<size_t>(required_length));
+        int written = MultiByteToWideChar(CP_UTF8,
+                                          0,
+                                          u8,
+                                          static_cast<int>(len),
+                                          wide_result.data(),
+                                          required_length);
+        if (written <= 0) {
+            wide_result.clear();
+        } else if (written < required_length) {
+            wide_result.resize(static_cast<size_t>(written));
+        }
     }
     return wide_result;
 }
 
 ALWAYS_INLINE std::string wide_to_u8(const wchar_t* wide, size_t len) {
     std::string u8_result;
+    if (!wide || len == 0 || len > static_cast<size_t>((std::numeric_limits<int>::max)())) {
+        return u8_result;
+    }
     int required_length = WideCharToMultiByte(CP_UTF8,
                                               0,
                                               wide,
@@ -60,15 +72,20 @@ ALWAYS_INLINE std::string wide_to_u8(const wchar_t* wide, size_t len) {
                                               nullptr,
                                               nullptr);
     if (required_length > 0) {
-        u8_result.resize(required_length);
-        WideCharToMultiByte(CP_UTF8,
-                            0,
-                            wide,
-                            static_cast<int>(len),
-                            u8_result.data(),
-                            required_length,
-                            nullptr,
-                            nullptr);
+        u8_result.resize(static_cast<size_t>(required_length));
+        int written = WideCharToMultiByte(CP_UTF8,
+                                          0,
+                                          wide,
+                                          static_cast<int>(len),
+                                          u8_result.data(),
+                                          required_length,
+                                          nullptr,
+                                          nullptr);
+        if (written <= 0) {
+            u8_result.clear();
+        } else if (written < required_length) {
+            u8_result.resize(static_cast<size_t>(written));
+        }
     }
     return u8_result;
 }

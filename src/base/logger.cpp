@@ -24,61 +24,55 @@
 
 namespace aribcaption {
 
-void Logger::e(const char* format, ...) {
-    if (!logcat_cb_) {
+static void LogFormatted(std::mutex& mutex, const LogcatCB& cb_member, LogLevel level,
+                         const char* format, va_list args) {
+    LogcatCB cb;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cb = cb_member;
+    }
+    if (!cb || !format) {
         return;
     }
 
+    va_list args_copy;
+    va_copy(args_copy, args);
+    int ret = std::vsnprintf(nullptr, 0, format, args_copy);
+    va_end(args_copy);
+    if (ret < 0) {
+        return;
+    }
+
+    auto length = static_cast<size_t>(ret);
+    std::string buffer(length, '\0');
+
+    int written = std::vsnprintf(buffer.data(), length + 1, format, args);
+    if (written < 0) {
+        return;
+    }
+
+    cb(level, buffer.c_str());
+}
+
+void Logger::e(const char* format, ...) {
     va_list args;
     va_start(args, format);
-    auto length = static_cast<size_t>(std::vsnprintf(nullptr, 0, format, args));
+    LogFormatted(mutex_, logcat_cb_, LogLevel::kError, format, args);
     va_end(args);
-
-    std::string buffer(length, 0);
-
-    va_start(args, format);
-    std::vsnprintf(buffer.data(), length + 1, format, args);
-    va_end(args);
-
-    logcat_cb_(LogLevel::kError, buffer.c_str());
 }
 
 void Logger::w(const char* format, ...) {
-    if (!logcat_cb_) {
-        return;
-    }
-
     va_list args;
     va_start(args, format);
-    auto length = static_cast<size_t>(std::vsnprintf(nullptr, 0, format, args));
+    LogFormatted(mutex_, logcat_cb_, LogLevel::kWarning, format, args);
     va_end(args);
-
-    std::string buffer(length, 0);
-
-    va_start(args, format);
-    std::vsnprintf(buffer.data(), length + 1, format, args);
-    va_end(args);
-
-    logcat_cb_(LogLevel::kWarning, buffer.c_str());
 }
 
 void Logger::v(const char* format, ...) {
-    if (!logcat_cb_) {
-        return;
-    }
-
     va_list args;
     va_start(args, format);
-    auto length = static_cast<size_t>(std::vsnprintf(nullptr, 0, format, args));
+    LogFormatted(mutex_, logcat_cb_, LogLevel::kVerbose, format, args);
     va_end(args);
-
-    std::string buffer(length, 0);
-
-    va_start(args, format);
-    std::vsnprintf(buffer.data(), length + 1, format, args);
-    va_end(args);
-
-    logcat_cb_(LogLevel::kVerbose, buffer.c_str());
 }
 
 }  // namespace aribcaption

@@ -25,7 +25,12 @@ extern "C" {
 
 typedef unsigned int aribcc_color_t;
 
-#define ARIBCC_MAKE_RGBA(r,g,b,a) (((r) & 0xff) | (((g) << 8) & 0xff00) | (((b) << 16) & 0xff0000) | (((a) << 24) & 0xff000000))
+#define ARIBCC_MAKE_RGBA(r,g,b,a) ( \
+    ((aribcc_color_t)(r) & 0xffU) | \
+    (((aribcc_color_t)(g) & 0xffU) << 8) | \
+    (((aribcc_color_t)(b) & 0xffU) << 16) | \
+    (((aribcc_color_t)(a) & 0xffU) << 24) \
+)
 
 #define ARIBCC_COLOR_R(color)  ((color) & 0xff)
 #define ARIBCC_COLOR_G(color)  (((color) >> 8) & 0xff)

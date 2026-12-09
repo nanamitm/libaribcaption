@@ -30,10 +30,15 @@ Context::Context(Context&&) noexcept = default;
 Context& Context::operator=(Context&&) noexcept = default;
 
 void Context::SetLogcatCallback(const LogcatCB& logcat_cb) {
-    logger_->SetCallback(logcat_cb);
+    if (logger_) {
+        logger_->SetCallback(logcat_cb);
+    }
 }
 
 std::shared_ptr<Logger> GetContextLogger(Context& context) {
+    if (!context.logger_) {
+        return std::make_shared<Logger>();
+    }
     return context.logger_;
 }
 
