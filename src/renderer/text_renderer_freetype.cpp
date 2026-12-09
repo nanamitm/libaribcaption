@@ -425,7 +425,7 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
 
 Bitmap TextRendererFreetype::FTBitmapToColoredBitmap(const FT_Bitmap& ft_bmp, ColorRGBA color) {
     if (ft_bmp.width == 0 || ft_bmp.rows == 0 || !ft_bmp.buffer) {
-        return {};
+        return Bitmap::FromImage(Image{});
     }
 
     Bitmap bitmap(static_cast<int>(ft_bmp.width), static_cast<int>(ft_bmp.rows), PixelFormat::kRGBA8888);
@@ -460,7 +460,7 @@ static bool MatchFontFamilyName(FT_Face face, std::string_view family_name) {
         if (sfnt_name.name_id == TT_NAME_ID_FONT_FAMILY || sfnt_name.name_id == TT_NAME_ID_FULL_NAME) {
             if (sfnt_name.platform_id == TT_PLATFORM_MICROSOFT ||
                     sfnt_name.platform_id == TT_PLATFORM_APPLE_UNICODE) {
-                std::string name_str = utf::ConvertUTF16BEToUTF8(reinterpret_cast<const uint8_t*>(sfnt_name.string),
+                std::string name_str = utf::ConvertUTF16BEToUTF8(reinterpret_cast<const uint16_t*>(sfnt_name.string),
                                                                  sfnt_name.string_len / 2);
                 if (name_str == family_name) {
                     return true;
