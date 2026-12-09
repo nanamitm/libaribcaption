@@ -180,6 +180,10 @@ jobs:
 
   macos:
     name: macOS CoreText
+    # macOS runners can sit in the queue for a long time (15+ minutes without starting
+    # has been observed), which would hold every push and pull request. Run this job
+    # only when the workflow is started manually from the Actions tab.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
