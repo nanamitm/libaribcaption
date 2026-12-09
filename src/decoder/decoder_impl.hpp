@@ -97,6 +97,7 @@ public:
     DecoderImpl& operator=(DecoderImpl&&) = delete;
 private:
     struct LanguageInfo {
+        bool valid = false;
         LanguageId language_id = LanguageId::kFirst;
         uint8_t DMF = 0;
         uint8_t format = 0;
@@ -164,8 +165,6 @@ private:
     ColorRGBA stroke_color_;      // ORN
     EnclosureStyle enclosure_style_ = EnclosureStyle::kEnclosureStyleDefault;  // HLC
 
-    bool has_builtin_sound_ = false;
-    uint8_t builtin_sound_id_ = 0;
 
     uint8_t palette_ = 0;
     ColorRGBA text_color_;
