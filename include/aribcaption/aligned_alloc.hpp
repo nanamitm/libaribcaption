@@ -20,6 +20,7 @@
 #define ARIBCAPTION_ALIGNED_ALLOC_HPP
 
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <new>
 #include <type_traits>
@@ -59,12 +60,12 @@ public:
             return nullptr;
         }
         if (n > (std::numeric_limits<size_type>::max)() / sizeof(T)) {
-            throw std::bad_alloc();
+            OnAllocationFailure();
         }
         size_t size = n * sizeof(T);
         void* ptr = AlignedAlloc(size, N);
         if (!ptr) {
-            throw std::bad_alloc();
+            OnAllocationFailure();
         }
         return reinterpret_cast<pointer>(ptr);
     }
@@ -72,6 +73,16 @@ public:
     void deallocate(pointer p, size_type) const noexcept {
         void* ptr = p;
         AlignedFree(ptr);
+    }
+private:
+    // Throws std::bad_alloc when C++ exceptions are available in the including translation unit,
+    // otherwise aborts like the standard library does under -fno-exceptions / _HAS_EXCEPTIONS=0.
+    [[noreturn]] static void OnAllocationFailure() {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+        throw std::bad_alloc();
+#else
+        std::abort();
+#endif
     }
 };
 

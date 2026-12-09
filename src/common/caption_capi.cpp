@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include "aribcaption/caption.h"
 #include "aribcaption/caption.hpp"
+#include "base/exception_helper.hpp"
 #include "base/utf_helper.hpp"
 
 using namespace aribcaption;
@@ -50,10 +51,10 @@ int aribcc_caption_char_get_section_height(aribcc_caption_char_t* ch) {
 
 // aribcc_drcs_t related function implementations
 aribcc_drcs_t* aribcc_drcs_alloc() {
-    try {
+    ARIBCC_TRY {
         auto drcs = new(std::nothrow) DRCS();
         return reinterpret_cast<aribcc_drcs_t*>(drcs);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return nullptr;
     }
 }
@@ -67,11 +68,11 @@ aribcc_drcs_t* aribcc_drcs_clone(aribcc_drcs_t* drcs) {
     if (!drcs) {
         return nullptr;
     }
-    try {
+    ARIBCC_TRY {
         auto drcspp = reinterpret_cast<DRCS*>(drcs);
         DRCS* cloned = new(std::nothrow) DRCS(*drcspp);
         return reinterpret_cast<aribcc_drcs_t*>(cloned);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return nullptr;
     }
 }
@@ -124,7 +125,7 @@ void aribcc_drcs_import_pixels(aribcc_drcs_t* drcs, const uint8_t* pixels, size_
     if (!drcs) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto drcspp = reinterpret_cast<DRCS*>(drcs);
         if (size == 0) {
             drcspp->pixels.clear();
@@ -135,7 +136,7 @@ void aribcc_drcs_import_pixels(aribcc_drcs_t* drcs, const uint8_t* pixels, size_
         }
         std::vector<uint8_t> tmp(pixels, pixels + size);
         drcspp->pixels.swap(tmp);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -156,14 +157,14 @@ void aribcc_drcs_set_md5(aribcc_drcs_t* drcs, const char* md5) {
     if (!drcs) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto drcspp = reinterpret_cast<DRCS*>(drcs);
         if (md5) {
             drcspp->md5 = md5;
         } else {
             drcspp->md5.clear();
         }
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -179,13 +180,13 @@ void aribcc_drcs_set_alternative_ucs4(aribcc_drcs_t* drcs, uint32_t ucs4) {
     if (!drcs) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto drcspp = reinterpret_cast<DRCS*>(drcs);
         std::string alt_text;
         utf::UTF8AppendCodePoint(alt_text, ucs4);
         drcspp->alternative_ucs4 = ucs4;
         drcspp->alternative_text.swap(alt_text);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -208,10 +209,10 @@ const char* aribcc_drcs_get_alternative_text(aribcc_drcs_t* drcs) {
 
 // aribcc_drcsmap_t related function implementations
 aribcc_drcsmap_t* aribcc_drcsmap_alloc() {
-    try {
+    ARIBCC_TRY {
         auto map = new(std::nothrow) std::unordered_map<uint32_t, DRCS>();
         return reinterpret_cast<aribcc_drcsmap_t*>(map);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return nullptr;
     }
 }
@@ -233,11 +234,11 @@ void aribcc_drcsmap_put(aribcc_drcsmap_t* drcs_map, uint32_t key, const aribcc_d
     if (!drcs_map || !drcs) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto map = reinterpret_cast<std::unordered_map<uint32_t, DRCS>*>(drcs_map);
         auto drcspp = reinterpret_cast<const DRCS*>(drcs);
         map->insert_or_assign(key, *drcspp);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 

@@ -21,6 +21,7 @@
 #include <new>
 #include "aribcaption/decoder.h"
 #include "aribcaption/decoder.hpp"
+#include "base/exception_helper.hpp"
 #include "decoder/decoder_impl.hpp"
 
 using namespace aribcaption;
@@ -130,11 +131,11 @@ aribcc_decoder_t* aribcc_decoder_alloc(aribcc_context_t* context) {
     if (!context) {
         return nullptr;
     }
-    try {
+    ARIBCC_TRY {
         auto ctx = reinterpret_cast<Context*>(context);
         auto impl = new(std::nothrow) DecoderImpl(*ctx);
         return reinterpret_cast<aribcc_decoder_t*>(impl);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return nullptr;
     }
 }
@@ -152,13 +153,13 @@ bool aribcc_decoder_initialize(aribcc_decoder_t* decoder,
     if (!decoder) {
         return false;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         return impl->Initialize(static_cast<EncodingScheme>(encoding_scheme),
                                 static_cast<CaptionType>(caption_type),
                                 static_cast<Profile>(profile),
                                 static_cast<LanguageId>(language_id));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return false;
     }
 }
@@ -167,10 +168,10 @@ void aribcc_decoder_set_encoding_scheme(aribcc_decoder_t* decoder, aribcc_encodi
     if (!decoder) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         impl->SetEncodingScheme(static_cast<EncodingScheme>(encoding_scheme));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -178,10 +179,10 @@ void aribcc_decoder_set_caption_type(aribcc_decoder_t* decoder, aribcc_captionty
     if (!decoder) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         impl->SetCaptionType(static_cast<CaptionType>(type));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -189,10 +190,10 @@ void aribcc_decoder_set_profile(aribcc_decoder_t* decoder, aribcc_profile_t prof
     if (!decoder) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         impl->SetProfile(static_cast<Profile>(profile));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -200,10 +201,10 @@ void aribcc_decoder_switch_language(aribcc_decoder_t* decoder, aribcc_languageid
     if (!decoder) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         impl->SwitchLanguage(static_cast<LanguageId>(language_id));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
@@ -227,10 +228,10 @@ uint32_t aribcc_decoder_query_iso6392_language_code(aribcc_decoder_t* decoder, a
     if (!decoder) {
         return 0;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         return impl->QueryISO6392LanguageCode(static_cast<LanguageId>(language_id));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return 0;
     }
 }
@@ -246,7 +247,7 @@ aribcc_decode_status_t aribcc_decoder_decode(aribcc_decoder_t* decoder,
     if (!decoder || !out_caption) {
         return ARIBCC_DECODE_STATUS_ERROR;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
 
         DecodeResult result;
@@ -262,7 +263,7 @@ aribcc_decode_status_t aribcc_decoder_decode(aribcc_decoder_t* decoder,
         }
 
         return static_cast<aribcc_decode_status_t>(status);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         aribcc_caption_cleanup(out_caption);
         memset(out_caption, 0, sizeof(*out_caption));
         return ARIBCC_DECODE_STATUS_ERROR;
@@ -273,10 +274,10 @@ void aribcc_decoder_flush(aribcc_decoder_t* decoder) {
     if (!decoder) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<DecoderImpl*>(decoder);
         impl->Flush();
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
