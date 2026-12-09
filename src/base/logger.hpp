@@ -19,6 +19,7 @@
 #ifndef ARIBCAPTION_LOGGER_HPP
 #define ARIBCAPTION_LOGGER_HPP
 
+#include <mutex>
 #include "aribcaption/context.hpp"
 
 #if defined(__clang__) || defined(__GNUC__)
@@ -40,6 +41,7 @@ public:
     Logger() = default;
 
     void SetCallback(const LogcatCB& logcat_cb) {
+        std::lock_guard<std::mutex> lock(mutex_);
         logcat_cb_ = logcat_cb;
     }
 
@@ -52,6 +54,7 @@ public:
     Logger(const Logger&) = delete;
     Logger& operator=(const Logger&) = delete;
 private:
+    std::mutex mutex_;
     LogcatCB logcat_cb_;
 };
 

@@ -47,9 +47,11 @@ inline std::string GetDigest(const uint8_t* buffer, size_t length) {
     std::vector<uint8_t> digest(16, 0);
     aribcc_md5_final(&digest[0], &ctx);
 
+    static constexpr char kHexChars[] = "0123456789abcdef";
     std::string digest_str(32, '\0');
     for (size_t i = 0; i < 16; i++) {
-        snprintf(&digest_str[i * 2], 16 * 2, "%02x", static_cast<uint32_t>(digest[i]));
+        digest_str[i * 2] = kHexChars[(digest[i] >> 4) & 0x0F];
+        digest_str[i * 2 + 1] = kHexChars[digest[i] & 0x0F];
     }
 
     return digest_str;

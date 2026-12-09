@@ -20,6 +20,7 @@
 #define ARIBCAPTION_ALIGNED_ALLOC_HPP
 
 #include <cstddef>
+#include <limits>
 #include <new>
 #include <type_traits>
 #include "aribcc_export.h"
@@ -32,7 +33,8 @@ ARIBCC_API void AlignedFree(void* ptr);
 
 template <class T, std::size_t N>
 class AlignedAllocator {
-    static_assert(N % 4 == 0);
+    static_assert(N >= alignof(void*) && (N & (N - 1)) == 0,
+                  "Alignment must be a power of two and at least alignof(void*)");
 public:
     using value_type = T;
     using size_type = std::size_t;
@@ -49,12 +51,21 @@ public:
     AlignedAllocator(const AlignedAllocator&) noexcept = default;
 
     template <class U>
-    explicit AlignedAllocator(const AlignedAllocator<U, N>&) noexcept {}
+    AlignedAllocator(const AlignedAllocator<U, N>&) noexcept {}
 
-    pointer allocate(size_type n, const_pointer hint = nullptr) const noexcept {
+    pointer allocate(size_type n, const_pointer hint = nullptr) const {
         (void)hint;
+        if (n == 0) {
+            return nullptr;
+        }
+        if (n > std::numeric_limits<size_type>::max() / sizeof(T)) {
+            throw std::bad_alloc();
+        }
         size_t size = n * sizeof(T);
         void* ptr = AlignedAlloc(size, N);
+        if (!ptr) {
+            throw std::bad_alloc();
+        }
         return reinterpret_cast<pointer>(ptr);
     }
 

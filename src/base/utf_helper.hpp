@@ -36,6 +36,9 @@ inline size_t UTF8AppendCodePoint(std::string& u8str, uint32_t ucs4) {
         });
         return 2;
     } else if (ucs4 < 0x10000) {
+        if (ucs4 >= 0xD800 && ucs4 <= 0xDFFF) {
+            return 0;
+        }
         u8str.append({
             static_cast<char>(0xE0 | (ucs4 >> 12)),          // 1110xxxx
             static_cast<char>(0x80 | ((ucs4 >> 6) & 0x3F)),  // 10xxxxxx
@@ -67,6 +70,9 @@ inline size_t UTF8AppendCodePoint(char* buf, uint32_t ucs4) {
         buf[1] = static_cast<char>(0x80 | (ucs4 & 0x3F));  // 10xxxxxx
         bytes = 2;
     } else if (ucs4 < 0x10000) {
+        if (ucs4 >= 0xD800 && ucs4 <= 0xDFFF) {
+            return 0;
+        }
         buf[0] = static_cast<char>(0xE0 | (ucs4 >> 12));          // 1110xxxx
         buf[1] = static_cast<char>(0x80 | ((ucs4 >> 6) & 0x3F));  // 10xxxxxx
         buf[2] = static_cast<char>(0x80 | (ucs4 & 0x3F));         // 10xxxxxx
@@ -129,21 +135,31 @@ inline uint32_t DecodeUTF8ToCodePoint(const uint8_t* str, size_t bytes_available
         }
     } else if (str[0] < 0xF0) {  // 3-byte UTF-8 character
         if (bytes_available >= 3 && IsUTF8Continuation(str[1]) && IsUTF8Continuation(str[2])) {
-            ucs4 = (uint32_t)(str[0] & 0b001111) << 12 |
-                   (uint32_t)(str[1] & 0b111111) <<  6 |
-                   (uint32_t)(str[2] & 0b111111) <<  0;
-            *bytes_processed = 3;
+            uint32_t cp = (uint32_t)(str[0] & 0b001111) << 12 |
+                          (uint32_t)(str[1] & 0b111111) <<  6 |
+                          (uint32_t)(str[2] & 0b111111) <<  0;
+            if (cp >= 0x800 && (cp < 0xD800 || cp > 0xDFFF)) {
+                ucs4 = cp;
+                *bytes_processed = 3;
+            } else {
+                *bytes_processed = 1;
+            }
         } else {
             *bytes_processed = 1;
         }
     } else if (str[0] < 0xF8) {  // 4-byte UTF-8 character
         if (bytes_available >= 4 &&
                 IsUTF8Continuation(str[1]) && IsUTF8Continuation(str[2]) && IsUTF8Continuation((str[3]))) {
-            ucs4 = (uint32_t)(str[0] & 0b000111) << 18 |
-                   (uint32_t)(str[1] & 0b111111) << 12 |
-                   (uint32_t)(str[2] & 0b111111) <<  6 |
-                   (uint32_t)(str[3] & 0b111111) <<  0;
-            *bytes_processed = 4;
+            uint32_t cp = (uint32_t)(str[0] & 0b000111) << 18 |
+                          (uint32_t)(str[1] & 0b111111) << 12 |
+                          (uint32_t)(str[2] & 0b111111) <<  6 |
+                          (uint32_t)(str[3] & 0b111111) <<  0;
+            if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                ucs4 = cp;
+                *bytes_processed = 4;
+            } else {
+                *bytes_processed = 1;
+            }
         } else {
             *bytes_processed = 1;
         }
@@ -154,15 +170,15 @@ inline uint32_t DecodeUTF8ToCodePoint(const uint8_t* str, size_t bytes_available
     return ucs4;
 }
 
-inline uint32_t DecodeUTF16BEToCodePoint(const uint16_t* str, size_t u16_available, size_t* u16_processed) {
-    if (!u16_available) {
+inline uint32_t DecodeUTF16BEToCodePoint(const uint8_t* bytes, size_t u16_available, size_t* u16_processed) {
+    if (!bytes || !u16_available) {
         *u16_processed = 0;
         return 0;
     }
 
     uint32_t ucs4 = 0xFFFD;
 
-    uint16_t ch = ((str[0] & 0xff) << 8) | ((str[0] & 0xff00) >> 8);
+    uint16_t ch = static_cast<uint16_t>((static_cast<uint16_t>(bytes[0]) << 8) | bytes[1]);
 
     if (ch < 0xD800 || ch > 0xDFFF) {
         ucs4 = ch;
@@ -173,7 +189,7 @@ inline uint32_t DecodeUTF16BEToCodePoint(const uint16_t* str, size_t u16_availab
             // Lack of data
             *u16_processed = 1;
         } else {
-            uint16_t ch2 = ((str[1] & 0xff) << 8) | ((str[1] & 0xff00) >> 8);
+            uint16_t ch2 = static_cast<uint16_t>((static_cast<uint16_t>(bytes[2]) << 8) | bytes[3]);
             if (ch2 >= 0xDC00 && ch2 <= 0xDFFF) {
                 // trailing surrogate (low surrogate)
                 ucs4 = 0x10000 + ((ch - 0xD800) << 10) + (ch2 - 0xDC00);
@@ -191,21 +207,35 @@ inline uint32_t DecodeUTF16BEToCodePoint(const uint16_t* str, size_t u16_availab
     return ucs4;
 }
 
-inline std::string ConvertUTF16BEToUTF8(const uint16_t* str, size_t u16_count) {
+inline uint32_t DecodeUTF16BEToCodePoint(const uint16_t* str, size_t u16_available, size_t* u16_processed) {
+    return DecodeUTF16BEToCodePoint(reinterpret_cast<const uint8_t*>(str), u16_available, u16_processed);
+}
+
+inline std::string ConvertUTF16BEToUTF8(const uint8_t* bytes, size_t u16_count) {
     std::string u8str;
+    if (!bytes) {
+        return u8str;
+    }
 
     size_t u16_processed = 0;
 
     while (u16_processed < u16_count) {
         size_t processed = 0;
-        uint32_t codepoint = DecodeUTF16BEToCodePoint(&str[u16_processed],
+        uint32_t codepoint = DecodeUTF16BEToCodePoint(bytes + u16_processed * 2,
                                                       u16_count - u16_processed,
                                                       &processed);
+        if (processed == 0) {
+            break;
+        }
         UTF8AppendCodePoint(u8str, codepoint);
         u16_processed += processed;
     }
 
     return u8str;
+}
+
+inline std::string ConvertUTF16BEToUTF8(const uint16_t* str, size_t u16_count) {
+    return ConvertUTF16BEToUTF8(reinterpret_cast<const uint8_t*>(str), u16_count);
 }
 
 }  // namespace aribcaption::utf

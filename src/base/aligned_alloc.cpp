@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include "aribcaption/aligned_alloc.hpp"
 
 #if defined(_MSC_VER) || defined(__MINGW32__)
@@ -38,7 +39,11 @@ namespace aribcaption {
 #if !(defined(_MSC_VER) || defined(__MINGW32__)) && !HAS_POSIX_MEMALIGN
 
 static void* aligned_malloc_generic(size_t size, size_t alignment) {
-    void* ptr = malloc(size + (alignment - 1) + sizeof(void*));
+    size_t extra = (alignment - 1) + sizeof(void*);
+    if (size > std::numeric_limits<size_t>::max() - extra) {
+        return nullptr;
+    }
+    void* ptr = malloc(size + extra);
     if (!ptr) {
         return nullptr;
     }
@@ -67,6 +72,13 @@ static void aligned_free_generic(void* ptr) {
 #endif
 
 void* AlignedAlloc(size_t size, size_t alignment) {
+    if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
+        return nullptr;
+    }
+    if (alignment < sizeof(void*)) {
+        alignment = sizeof(void*);
+    }
+
     void* ptr = nullptr;
 
 #if defined(_MSC_VER) || defined(__MINGW32__)
