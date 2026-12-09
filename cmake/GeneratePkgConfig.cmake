@@ -32,7 +32,7 @@ function(generate_pkg_config_pc_file TARGET TEMPLATE template OUTPUT output)
             foreach(IMPLICIT_LIB ${CMAKE_CXX_IMPLICIT_LINK_LIBRARIES})
                 if (IMPLICIT_LIB MATCHES "-l:libunwind.a") # android toolchain
                     list(APPEND LIBS_LIST "-lunwind")
-                elseif (IMPLICIT_LIB MATCHES "(-l|/).*")
+                elseif (IMPLICIT_LIB MATCHES "^(-l|/)")
                     list(APPEND LIBS_LIST "${IMPLICIT_LIB}")
                 else()
                     list(APPEND LIBS_LIST "-l${IMPLICIT_LIB}")

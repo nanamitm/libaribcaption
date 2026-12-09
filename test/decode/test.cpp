@@ -60,13 +60,13 @@ int main(int argc, const char* argv[]) {
     aribcaption::DecodeResult result;
 
     auto status = decoder.Decode(sample_data_1, sizeof(sample_data_1), 0, result);
-    printf("DecodeStatus: %d\n", status);
+    printf("DecodeStatus: %d\n", static_cast<int>(status));
     if (status == aribcaption::DecodeStatus::kGotCaption) {
         printf("%s\n", result.caption->text.c_str());
     }
 
     status = decoder.Decode(sample_data_drcs_1, sizeof(sample_data_drcs_1), 0, result);
-    printf("DecodeStatus: %d\n", status);
+    printf("DecodeStatus: %d\n", static_cast<int>(status));
     if (status == aribcaption::DecodeStatus::kGotCaption) {
         printf("%s\n", result.caption->text.c_str());
     }
@@ -76,7 +76,7 @@ int main(int argc, const char* argv[]) {
 
     // Expected region y: 411, 437, 463 (https://github.com/xqq/libaribcaption/issues/27)
     status = latin_decoder.Decode(sample_data_latin_1, sizeof(sample_data_latin_1), 0, result);
-    printf("DecodeStatus: %d\n", status);
+    printf("DecodeStatus: %d\n", static_cast<int>(status));
     if (status == aribcaption::DecodeStatus::kGotCaption) {
         printf("%s\n", result.caption->text.c_str());
         for (aribcaption::CaptionRegion& region : result.caption->regions) {
