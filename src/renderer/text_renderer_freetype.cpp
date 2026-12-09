@@ -301,8 +301,8 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
     int baseline =static_cast<int>(face->size->metrics.ascender >> 6);
     int ascender = static_cast<int>(face->size->metrics.ascender >> 6);
     int descender = static_cast<int>(face->size->metrics.descender >> 6);
-    int underline = static_cast<int>(FT_MulFix(face->underline_position, face->size->metrics.x_scale) >> 6);
-    int underline_thickness = static_cast<int>(FT_MulFix(face->underline_thickness, face->size->metrics.x_scale) >> 6);
+    int underline = static_cast<int>(FT_MulFix(face->underline_position, face->size->metrics.y_scale) >> 6);
+    int underline_thickness = static_cast<int>(FT_MulFix(face->underline_thickness, face->size->metrics.y_scale) >> 6);
 
     int em_height = ascender + std::abs(descender);
     int em_adjust_y = (char_height - em_height) / 2;
@@ -358,7 +358,10 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
                        FT_STROKER_LINEJOIN_ROUND,
                        0);
 
-        FT_Glyph_StrokeBorder(stroke_glyph.GetAddressOf(), stroker, false, true);
+        if (FT_Glyph_StrokeBorder(stroke_glyph.GetAddressOf(), stroker, false, true)) {
+            log_->e("TextRendererFreetype: FT_Glyph_StrokeBorder failed");
+            return TextRenderStatus::kOtherError;
+        }
 
         if (FT_Glyph_To_Bitmap(stroke_glyph.GetAddressOf(), FT_RENDER_MODE_NORMAL, nullptr, true)) {
             log_->e("TextRendererFreetype: FT_Glyph_To_Bitmap failed");
@@ -394,32 +397,48 @@ auto TextRendererFreetype::DrawChar(TextRenderContext& render_ctx, int target_x,
     // Draw stroke border bitmap, if required
     if (border_glyph_image) {
         auto border_bitmap_glyph = reinterpret_cast<FT_BitmapGlyph>(border_glyph_image.Get());
-        int start_x = target_x + border_bitmap_glyph->left;
-        int start_y = target_y + baseline - border_bitmap_glyph->top;
+        const FT_Bitmap& border_ft_bmp = border_bitmap_glyph->bitmap;
+        if (border_ft_bmp.width > 0 && border_ft_bmp.rows > 0 && border_ft_bmp.buffer != nullptr) {
+            int start_x = target_x + border_bitmap_glyph->left;
+            int start_y = target_y + baseline - border_bitmap_glyph->top;
 
-        Bitmap bmp = FTBitmapToColoredBitmap(border_bitmap_glyph->bitmap, stroke_color);
-        canvas.DrawBitmap(bmp, start_x, start_y);
+            Bitmap bmp = FTBitmapToColoredBitmap(border_ft_bmp, stroke_color);
+            canvas.DrawBitmap(bmp, start_x, start_y);
+        }
     }
 
     // Draw filling bitmap
     if (glyph_image) {
         auto bitmap_glyph = reinterpret_cast<FT_BitmapGlyph>(glyph_image.Get());
-        int start_x = target_x + bitmap_glyph->left;
-        int start_y = target_y + baseline - bitmap_glyph->top;
+        const FT_Bitmap& ft_bmp = bitmap_glyph->bitmap;
+        if (ft_bmp.width > 0 && ft_bmp.rows > 0 && ft_bmp.buffer != nullptr) {
+            int start_x = target_x + bitmap_glyph->left;
+            int start_y = target_y + baseline - bitmap_glyph->top;
 
-        Bitmap bmp = FTBitmapToColoredBitmap(bitmap_glyph->bitmap, color);
-        canvas.DrawBitmap(bmp, start_x, start_y);
+            Bitmap bmp = FTBitmapToColoredBitmap(ft_bmp, color);
+            canvas.DrawBitmap(bmp, start_x, start_y);
+        }
     }
 
     return TextRenderStatus::kOK;
 }
 
 Bitmap TextRendererFreetype::FTBitmapToColoredBitmap(const FT_Bitmap& ft_bmp, ColorRGBA color) {
+    if (ft_bmp.width == 0 || ft_bmp.rows == 0 || !ft_bmp.buffer) {
+        return {};
+    }
+
     Bitmap bitmap(static_cast<int>(ft_bmp.width), static_cast<int>(ft_bmp.rows), PixelFormat::kRGBA8888);
+    if (bitmap.width() <= 0 || bitmap.height() <= 0) {
+        return bitmap;
+    }
+
+    const int pitch = ft_bmp.pitch;
+    const size_t abs_pitch = static_cast<size_t>(pitch >= 0 ? pitch : -pitch);
 
     for (uint32_t y = 0; y < ft_bmp.rows; y++) {
-        uint32_t src_index = y * ft_bmp.pitch;
-        const uint8_t* src = &ft_bmp.buffer[src_index];
+        size_t src_row = pitch >= 0 ? static_cast<size_t>(y) : static_cast<size_t>(ft_bmp.rows - 1 - y);
+        const uint8_t* src = &ft_bmp.buffer[src_row * abs_pitch];
         ColorRGBA* dest = bitmap.GetPixelAt(0, static_cast<int>(y));
 
         alphablend::FillLineWithAlphas(dest, src, color, ft_bmp.width);
@@ -439,8 +458,9 @@ static bool MatchFontFamilyName(FT_Face face, std::string_view family_name) {
         }
 
         if (sfnt_name.name_id == TT_NAME_ID_FONT_FAMILY || sfnt_name.name_id == TT_NAME_ID_FULL_NAME) {
-            if (sfnt_name.platform_id == TT_PLATFORM_MICROSOFT) {
-                std::string name_str = utf::ConvertUTF16BEToUTF8(reinterpret_cast<uint16_t*>(sfnt_name.string),
+            if (sfnt_name.platform_id == TT_PLATFORM_MICROSOFT ||
+                    sfnt_name.platform_id == TT_PLATFORM_APPLE_UNICODE) {
+                std::string name_str = utf::ConvertUTF16BEToUTF8(reinterpret_cast<const uint8_t*>(sfnt_name.string),
                                                                  sfnt_name.string_len / 2);
                 if (name_str == family_name) {
                     return true;

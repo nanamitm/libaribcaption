@@ -333,6 +333,9 @@ auto FontProviderCoreText::GetFallbackFontFace(uint32_t ucs4, std::string_view b
 
     std::u16string utf16;
     size_t count = utf::UTF16AppendCodePoint(utf16, ucs4);
+    if (count == 0) {
+        return Err(FontProviderError::kCodePointNotFound);
+    }
     ScopedCFRef<CFStringRef> cf_str(CFStringCreateWithCharacters(kCFAllocatorDefault,
                                                                  reinterpret_cast<const UniChar*>(utf16.data()),
                                                                  static_cast<CFIndex>(count)));

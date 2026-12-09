@@ -229,13 +229,11 @@ auto FontProviderFontconfig::GetFontFace(const std::string& font_name) -> Result
     }
 
     FcResult result = FcResultMatch;
-    FcPattern* matched = FcFontMatch(config_, pattern, &result);
-    if (!matched || result != FcResultMatch) {
+    ScopedHolder<FcPattern*> best(FcFontMatch(config_, pattern, &result), FcPatternDestroy);
+    if (!best || result != FcResultMatch) {
         log_->w("Fontconfig: Cannot find a suitable font for %s", font_name.c_str());
         return Err(FontProviderError::kFontNotFound);
     }
-
-    ScopedHolder<FcPattern*> best(matched, FcPatternDestroy);
 
     if (!IsGenericFamilyName(font_name) && !MatchesConcreteFamily(pattern, best, font_name)) {
         log_->w("Fontconfig: Concrete font family %s not found", font_name.c_str());

@@ -79,6 +79,10 @@ public:
 
 auto TextRendererCoreText::BeginDraw(Bitmap& target_bmp) -> TextRenderContext {
     ScopedCFRef<CGContextRef> ctx = CreateBitmapTargetCGContext(target_bmp);
+    if (!ctx) {
+        log_->e("TextRendererCoreText: CreateBitmapTargetCGContext() failed");
+        return TextRenderContext{target_bmp};
+    }
 
     CGContextSetShouldAntialias(ctx.get(), true);
     CGContextSetShouldSmoothFonts(ctx.get(), true);
@@ -97,6 +101,9 @@ auto TextRendererCoreText::BeginDraw(Bitmap& target_bmp) -> TextRenderContext {
 
 void TextRendererCoreText::EndDraw(TextRenderContext& context) {
     auto priv = static_cast<TextRenderContextPrivateCoreText*>(context.GetPrivate());
+    if (!priv) {
+        return;
+    }
     // Release CGContext
     priv->cg_context.reset();
 }
@@ -135,6 +142,9 @@ auto TextRendererCoreText::DrawChar(TextRenderContext& render_ctx, int target_x,
 
     std::u16string utf16;
     size_t codeunit_count = utf::UTF16AppendCodePoint(utf16, ucs4);
+    if (codeunit_count == 0) {
+        return TextRenderStatus::kCodePointNotFound;
+    }
     CGGlyph glyphs[2] = {0};
     bool has_glyph = CTFontGetGlyphsForCharacters(ctfont,
                                                   reinterpret_cast<UniChar*>(utf16.data()),
