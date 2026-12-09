@@ -51,6 +51,12 @@ bool DecoderImpl::Initialize(EncodingScheme encoding_scheme,
     type_ = type;
     profile_ = profile;
     language_id_ = language_id;
+    for (auto& drcs_map : drcs_maps_) {
+        drcs_map.clear();
+    }
+    language_infos_.clear();
+    current_iso6392_language_code_ = 0;
+    prev_dgi_group_ = -1;
     ResetInternalState();
     return true;
 }
@@ -81,6 +87,12 @@ void DecoderImpl::SwitchLanguage(LanguageId language_id) {
     if (language_id_ != language_id) {
         language_id_ = language_id;
         current_iso6392_language_code_ = QueryISO6392LanguageCode(language_id);
+        size_t index = static_cast<size_t>(language_id) - 1;
+        if (index < language_infos_.size() && language_infos_[index].valid) {
+            swf_ = language_infos_[index].format - 1;
+        }
+        ResetGraphicSets();
+        ResetWritingFormat();
     }
 }
 
@@ -104,6 +116,9 @@ uint32_t DecoderImpl::QueryISO6392LanguageCode(LanguageId language_id) const {
     }
 
     const LanguageInfo& info = language_infos_[index];
+    if (!info.valid) {
+        return 0;
+    }
     return info.iso6392_language_code;
 }
 
@@ -199,13 +214,11 @@ DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t
         return DecodeStatus::kError;
     }
 
-    if (!caption_->regions.empty() || caption_->flags) {
+    if (!caption_->regions.empty() || caption_->flags || caption_->has_builtin_sound) {
         caption_->type = static_cast<CaptionType>(type_);
         caption_->iso6392_language_code = current_iso6392_language_code_;
         caption_->plane_width = caption_plane_width_;
         caption_->plane_height = caption_plane_height_;
-        caption_->has_builtin_sound = has_builtin_sound_;
-        caption_->builtin_sound_id = builtin_sound_id_;
 
         caption_->pts = pts_;
 
@@ -221,6 +234,11 @@ DecodeStatus DecoderImpl::Decode(const uint8_t* pes_data, size_t length, int64_t
 }
 
 void DecoderImpl::Flush() {
+    for (auto& drcs_map : drcs_maps_) {
+        drcs_map.clear();
+    }
+    language_infos_.clear();
+    current_iso6392_language_code_ = 0;
     ResetInternalState();
     // We need to accept caption management data again, if we are about to face a seek or discontinuity
     prev_dgi_group_ = -1;
@@ -231,6 +249,9 @@ auto DecoderImpl::DetectEncodingScheme() -> EncodingScheme {
     bool has_ucs = false, has_jpn = false, has_latin = false, has_eng = false, has_tgl = false;
 
     for (const auto& info : language_infos_) {
+        if (!info.valid) {
+            continue;
+        }
         if (info.TCS == 1) {
             has_ucs = true;
         } else if (info.iso6392_language_code == ThreeCC("jpn")) {
@@ -370,9 +391,6 @@ void DecoderImpl::ResetInternalState() {
     stroke_color_ = ColorRGBA();
     enclosure_style_ = EnclosureStyle::kEnclosureStyleNone;
 
-    has_builtin_sound_ = false;
-    builtin_sound_id_ = 0;
-
     palette_ = 0;
     text_color_ = kB24ColorCLUT[palette_][7];
     back_color_ = kB24ColorCLUT[palette_][8];
@@ -398,7 +416,7 @@ bool DecoderImpl::ParseCaptionManagementData(const uint8_t* data, size_t length)
         log_->e("DecoderImpl: Invalid num_languages: %u, maximum: 2", num_languages);
         return false;
     }
-    language_infos_.resize(num_languages);
+    language_infos_.clear();
 
     for (uint8_t i = 0; i < num_languages; i++) {
         if (offset + 6 > length) {
@@ -407,6 +425,7 @@ bool DecoderImpl::ParseCaptionManagementData(const uint8_t* data, size_t length)
         }
 
         LanguageInfo language_info;
+        language_info.valid = true;
         uint32_t language_tag = ((data[offset] & 0b11100000) >> 5);
         language_info.language_id = static_cast<LanguageId>(language_tag + 1);
         uint8_t DMF = language_info.DMF = data[offset] & 0b00001111;
@@ -431,7 +450,10 @@ bool DecoderImpl::ParseCaptionManagementData(const uint8_t* data, size_t length)
             ResetWritingFormat();
         }
 
-        if (language_tag < num_languages) {
+        if (language_tag < 8) {
+            if (language_infos_.size() <= language_tag) {
+                language_infos_.resize(language_tag + 1);
+            }
             language_infos_[language_tag] = language_info;
         }
     }
@@ -1057,10 +1079,12 @@ bool DecoderImpl::HandleC1(const uint8_t* data, size_t remain_bytes, size_t* byt
                 return false;
             switch (data[1]) {
                 case 0x41:  // double height
+                    char_horizontal_scale_ = 1.0f;
                     char_vertical_scale_ = 2.0f;
                     break;
                 case 0x44:  // double width
                     char_horizontal_scale_ = 2.0f;
+                    char_vertical_scale_ = 1.0f;
                     break;
                 case 0x45:  // double height and width
                     char_horizontal_scale_ = 2.0f;
@@ -1097,8 +1121,10 @@ bool DecoderImpl::HandleC1(const uint8_t* data, size_t remain_bytes, size_t* byt
                 return false;
             if (data[1] == 0x20) {
                 uint8_t p2 = data[2] & 0b00111111;
-                caption_->wait_duration += static_cast<int64_t>(p2) * 100;
-                caption_->flags = static_cast<CaptionFlags>(caption_->flags | CaptionFlags::kCaptionFlagsWaitDuration);
+                if (p2 > 0) {
+                    caption_->wait_duration += static_cast<int64_t>(p2) * 100;
+                    caption_->flags = static_cast<CaptionFlags>(caption_->flags | CaptionFlags::kCaptionFlagsWaitDuration);
+                }
                 bytes = 3;
             } else if (data[1] == 0x28) {
                 // Not used according to ARIB TR-B14
@@ -1255,7 +1281,9 @@ bool DecoderImpl::HandleCSI(const uint8_t* data, size_t remain_bytes, size_t* by
                 has_italic_ = false;
             } else if (param1 == 1) {
                 has_bold_ = true;
+                has_italic_ = false;
             } else if (param1 == 2) {
+                has_bold_ = false;
                 has_italic_ = true;
             } else if (param1 == 3) {
                 has_bold_ = true;
@@ -1267,8 +1295,8 @@ bool DecoderImpl::HandleCSI(const uint8_t* data, size_t remain_bytes, size_t* by
         case CSI::SCR:
             break;
         case CSI::PRA:  // Built-in sound replay
-            has_builtin_sound_ = true;
-            builtin_sound_id_ = static_cast<uint8_t>(param1);
+            caption_->has_builtin_sound = true;
+            caption_->builtin_sound_id = static_cast<uint8_t>(param1);
             break;
         case CSI::ACS:  // Alternative Character Set
         case CSI::UED:  // Invisible dataEmbedded control
@@ -1517,7 +1545,9 @@ void DecoderImpl::PushDRCSCharacter(uint32_t code, DRCS& drcs) {
 
     if (drcs.alternative_text.empty()) {
         caption_char.type = CaptionCharType::kDRCS;
-        utf::UTF8AppendCodePoint(caption_->text, 0x3013);  // Fill a Geta Mark here
+        if (!IsRubyMode()) {
+            utf::UTF8AppendCodePoint(caption_->text, 0x3013);  // Fill a Geta Mark here
+        }
     } else {
         caption_char.type = CaptionCharType::kDRCSReplaced;
         strcpy(caption_char.u8str, drcs.alternative_text.c_str());
