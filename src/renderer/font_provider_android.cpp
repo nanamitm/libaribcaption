@@ -152,6 +152,10 @@ void ParseCmapFormat4(const uint8_t* table, size_t table_size, std::vector<CodeP
             for (uint32_t cp = start_code; cp <= end_code; cp++) {
                 size_t glyph_off = range_entry_off + range_offset + static_cast<size_t>(cp - start_code) * 2;
                 if (glyph_off + 2 > table_size) {
+                    if (in_run) {
+                        AppendRange(ranges, run_start, cp - 1);
+                        in_run = false;
+                    }
                     break;
                 }
                 uint16_t glyph_id = ReadU16BE(table + glyph_off);
@@ -832,12 +836,17 @@ bool FontProviderAndroid::LMPHandleFont(XMLElement* element, internal::FontFamil
     }
 
     if (const char* fallback_for = element->Attribute("fallbackFor")) {
-        if (family.languages.empty()) {
-            return false;
+        FontFamily* fallback_family = nullptr;
+        if (!family.languages.empty()) {
+            fallback_family = FindFallbackFamilyByLanguageAndFallbackFor(family.languages[0], fallback_for);
+        } else {
+            for (auto& existing : font_families_) {
+                if (existing.is_fallback && existing.languages.empty() && existing.fallback_for == fallback_for) {
+                    fallback_family = &existing;
+                    break;
+                }
+            }
         }
-
-        FontFamily* fallback_family =
-                FindFallbackFamilyByLanguageAndFallbackFor(family.languages[0], fallback_for);
         if (!fallback_family) {
             FontFamily& new_fallback_family = font_families_.emplace_back();
             new_fallback_family.languages = family.languages;
@@ -974,7 +983,7 @@ bool FontProviderAndroid::JBHandleFile(XMLElement* element, FontFamily& family) 
     std::transform(font.filename.begin(),
                    font.filename.end(),
                    filename_lcase.begin(),
-                   [](char c) { return std::tolower(c); });
+                   [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
 
     if (filename_lcase.find("thin") != std::string::npos) {
         font.weight = 100;

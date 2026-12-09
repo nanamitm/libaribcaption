@@ -273,11 +273,11 @@ TextRendererDirectWrite::TextRendererDirectWrite(Context& context, FontProvider&
 TextRendererDirectWrite::~TextRendererDirectWrite() = default;
 
 bool TextRendererDirectWrite::Initialize() {
-    auto& provider = static_cast<FontProviderDirectWrite&>(font_provider_);
-    if (provider.GetType() != FontProviderType::kDirectWrite) {
+    if (font_provider_.GetType() != FontProviderType::kDirectWrite) {
         log_->e("TextRendererDirectWrite: Font provider must be FontProviderDirectWrite");
         return false;
     }
+    auto& provider = static_cast<FontProviderDirectWrite&>(font_provider_);
 
     // Retrieve IDWriteFactory from FontProviderDirectWrite
     dwrite_factory_ = provider.GetDWriteFactory();
@@ -297,11 +297,17 @@ bool TextRendererDirectWrite::Initialize() {
     }
 
     // Create ID2D1Factory
-    D2D1_FACTORY_OPTIONS d2d1_options = {D2D1_DEBUG_LEVEL_ERROR};
+    D2D1_FACTORY_OPTIONS d2d1_options = {D2D1_DEBUG_LEVEL_NONE};
 #ifndef NDEBUG
     d2d1_options.debugLevel = D2D1_DEBUG_LEVEL_INFORMATION;
 #endif
     hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, d2d1_options, d2d_factory_.GetAddressOf());
+#ifndef NDEBUG
+    if (FAILED(hr) && d2d1_options.debugLevel != D2D1_DEBUG_LEVEL_NONE) {
+        d2d1_options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
+        hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, d2d1_options, d2d_factory_.GetAddressOf());
+    }
+#endif
     if (FAILED(hr)) {
         log_->e("TextRendererDirectWrite: D2D1CreateFactory() failed");
         return false;
@@ -413,18 +419,25 @@ auto TextRendererDirectWrite::BeginDraw(Bitmap& target_bmp) -> TextRenderContext
 
 void TextRendererDirectWrite::EndDraw(TextRenderContext& context) {
     auto priv = static_cast<TextRenderContextPrivateDirectWrite*>(context.GetPrivate());
-
-    HRESULT hr = priv->d2d_render_target->EndDraw();
-    if (FAILED(hr)) {
-        log_->e("TextRendererDirectWrite: ID2D1RenderTarget::EndDraw() returned error");
+    if (!priv) {
+        return;
     }
-    priv->d2d_render_target.Reset();
 
-    bool result = BlendWICBitmapToBitmap(priv->wic_bitmap.Get(), context.GetBitmap(), 0, 0);
-    if (!result) {
-        log_->e("TextRendererDirectWrite: BlendWICBitmapToBitmap() failed");
+    if (priv->d2d_render_target) {
+        HRESULT hr = priv->d2d_render_target->EndDraw();
+        if (FAILED(hr)) {
+            log_->e("TextRendererDirectWrite: ID2D1RenderTarget::EndDraw() returned error");
+        }
+        priv->d2d_render_target.Reset();
     }
-    priv->wic_bitmap.Reset();
+
+    if (priv->wic_bitmap) {
+        bool result = BlendWICBitmapToBitmap(priv->wic_bitmap.Get(), context.GetBitmap(), 0, 0);
+        if (!result) {
+            log_->e("TextRendererDirectWrite: BlendWICBitmapToBitmap() failed");
+        }
+        priv->wic_bitmap.Reset();
+    }
 }
 
 auto TextRendererDirectWrite::DrawChar(TextRenderContext& render_ctx, int target_x, int target_y,
@@ -722,12 +735,22 @@ auto TextRendererDirectWrite::TryDrawCharWithSlot(TextRenderContext& render_ctx,
     };
 
     ComPtr<ID2D1SolidColorBrush> fill_brush;
-    render_target->CreateSolidColorBrush(RGBAToD2DColor(color), &fill_brush);
+    hr = render_target->CreateSolidColorBrush(RGBAToD2DColor(color), &fill_brush);
+    if (FAILED(hr) || !fill_brush) {
+        log_->e("TextRendererDirectWrite: CreateSolidColorBrush() for fill failed");
+        return TextRenderStatus::kOtherError;
+    }
 
+    bool draw_outline_stroke = (style & CharStyle::kCharStyleStroke) && stroke_width > 0.0f;
     ComPtr<ID2D1SolidColorBrush> outline_brush;
-    render_target->CreateSolidColorBrush(RGBAToD2DColor(stroke_color), &outline_brush);
+    if (draw_outline_stroke) {
+        hr = render_target->CreateSolidColorBrush(RGBAToD2DColor(stroke_color), &outline_brush);
+        if (FAILED(hr) || !outline_brush) {
+            log_->e("TextRendererDirectWrite: CreateSolidColorBrush() for outline failed");
+            return TextRenderStatus::kOtherError;
+        }
+    }
 
-    bool draw_outline_stroke = style & CharStyle::kCharStyleStroke;
     for (const auto& geometry : outline_text_renderer->GetGeometries()) {
         if (draw_outline_stroke) {
             render_target->DrawGeometry(geometry.Get(), outline_brush.Get(), stroke_width * 2, stroke_style_.Get());
@@ -1059,6 +1082,9 @@ bool TextRendererDirectWrite::BlendWICBitmapToBitmap(IWICBitmap* wic_bitmap,
 
     Rect rect{target_x, target_y, target_x + (int)width, target_y + (int)height};
     Rect clipped = Rect::ClipRect(target_bmp.GetRect(), rect);
+    if (clipped.width() <= 0 || clipped.height() <= 0) {
+        return true;
+    }
     int clip_x_offset = clipped.left - target_x;
     int clip_y_offset = clipped.top - target_y;
     auto line_width = static_cast<size_t>(clipped.width());
