@@ -17,6 +17,8 @@
  */
 
 #include <cassert>
+#include <cstdint>
+#include <limits>
 #include "renderer/bitmap.hpp"
 
 namespace aribcaption {
@@ -51,19 +53,35 @@ Bitmap Bitmap::FromImage(Image&& image) {
 }
 
 Bitmap::Bitmap(int width, int height, PixelFormat pixel_format) :
-      width_(width), height_(height), pixel_format_(pixel_format) {
-    assert(width > 0 && height > 0);
-    assert(pixel_format == PixelFormat::kRGBA8888);
-
-    stride_ = width * 4;
-
-    uint32_t remainder = stride_ % kAlignedTo;
-    if (remainder) {
-        uint32_t padding = kAlignedTo - remainder;
-        stride_ += static_cast<int>(padding);
+      width_(0), height_(0), stride_(0), pixel_format_(pixel_format) {
+    if (width <= 0 || height <= 0 || pixel_format != PixelFormat::kRGBA8888) {
+        return;
     }
 
-    pixels.resize(stride_ * height);
+    size_t row_bytes = static_cast<size_t>(width) * 4;
+    size_t remainder = row_bytes % kAlignedTo;
+    if (remainder) {
+        size_t padding = kAlignedTo - remainder;
+        if (row_bytes > std::numeric_limits<size_t>::max() - padding) {
+            return;
+        }
+        row_bytes += padding;
+    }
+
+    if (row_bytes > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return;
+    }
+
+    size_t height_sz = static_cast<size_t>(height);
+    if (row_bytes > std::numeric_limits<size_t>::max() / height_sz) {
+        return;
+    }
+
+    size_t total_bytes = row_bytes * height_sz;
+    pixels.resize(total_bytes);
+    width_ = width;
+    height_ = height;
+    stride_ = static_cast<int>(row_bytes);
 }
 
 }  // namespace aribcaption
