@@ -24,6 +24,9 @@ using namespace aribcaption;
 extern "C" {
 
 void aribcc_image_cleanup(aribcc_image_t* image) {
+    if (!image) {
+        return;
+    }
     if (image->bitmap) {
         AlignedFree(image->bitmap);
         image->bitmap = nullptr;
