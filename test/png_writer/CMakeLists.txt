@@ -19,6 +19,10 @@
 cmake_minimum_required(VERSION 3.28)
 
 find_package(PNG)
+if(NOT PNG_FOUND)
+    message(STATUS "libpng not found, skipping png_writer and the tests that depend on it")
+    return()
+endif()
 
 add_library(png_writer
     STATIC

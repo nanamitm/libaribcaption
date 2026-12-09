@@ -25,10 +25,11 @@ add_subdirectory(caption_timeline_probe)
 add_subdirectory(decode)
 
 if(NOT ARIBCC_NO_RENDERER)
+    # png_writer goes first: the tests below skip themselves if its target is missing
+    add_subdirectory(png_writer)
     add_subdirectory(alphablend_benchmark)
     add_subdirectory(alphablend_verify)
     add_subdirectory(capi)
-    add_subdirectory(png_writer)
     add_subdirectory(ffmpeg)
     add_subdirectory(drcs)
     add_subdirectory(font_fallback)

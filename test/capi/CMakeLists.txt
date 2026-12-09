@@ -18,6 +18,11 @@
 
 cmake_minimum_required(VERSION 3.28)
 
+if(NOT TARGET png_writer)
+    message(STATUS "png_writer unavailable, skipping test_capi")
+    return()
+endif()
+
 add_executable(test_capi
     EXCLUDE_FROM_ALL
         test.c
