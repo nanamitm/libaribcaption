@@ -36,7 +36,9 @@ namespace aribcaption::internal {
 
 static constexpr float kCharScaleEpsilon = 0.01f;
 
-DecoderImpl::DecoderImpl(Context& context) : log_(GetContextLogger(context)) {}
+DecoderImpl::DecoderImpl(Context& context) : log_(GetContextLogger(context)) {
+    ResetInternalState();
+}
 
 DecoderImpl::~DecoderImpl() = default;
 
@@ -477,7 +479,7 @@ bool DecoderImpl::ParseCaptionStatementData(const uint8_t* data, size_t length) 
         offset += 5;
     }
 
-    if (offset + 4 > length) {
+    if (offset + 3 > length) {
         log_->e("DecoderImpl: Data not enough for parsing CaptionStatementData");
         return false;
     }
@@ -519,18 +521,25 @@ bool DecoderImpl::ParseDataUnit(const uint8_t* data, size_t length) {
         }
 
         if (data_unit_size == 0) {
-            return true;
-        } else if (offset + 5 + data_unit_size > length) {
+            offset += 5;
+            continue;
+        } else if (data_unit_size > length - offset - 5) {
             log_->e("DecoderImpl: Data not enough for parsing DataUnit");
             return false;
         }
 
         if (data_unit_parameter == 0x20) {
-            ParseStatementBody(data + offset + 5, data_unit_size);
+            if (!ParseStatementBody(data + offset + 5, data_unit_size)) {
+                log_->w("DecoderImpl: Failed to parse statement body data unit, continuing");
+            }
         } else if (data_unit_parameter == 0x30) {
-            ParseDRCS(data + offset + 5, data_unit_size, 1);
+            if (!ParseDRCS(data + offset + 5, data_unit_size, 1)) {
+                log_->w("DecoderImpl: Failed to parse 1-byte DRCS data unit, continuing");
+            }
         } else if (data_unit_parameter == 0x31) {
-            ParseDRCS(data + offset + 5, data_unit_size, 2);
+            if (!ParseDRCS(data + offset + 5, data_unit_size, 2)) {
+                log_->w("DecoderImpl: Failed to parse 2-byte DRCS data unit, continuing");
+            }
         }
 
         offset += 5 + data_unit_size;
@@ -686,22 +695,22 @@ bool DecoderImpl::ParseDRCS(const uint8_t* data, size_t length, size_t byte_coun
             offset += 1;
 
             if (mode == 0b0000 || mode == 0b0001) {
-                uint8_t depth = data[offset] + 2;
+                uint16_t depth = static_cast<uint16_t>(data[offset]) + 2;
                 uint8_t width = data[offset + 1];
                 uint8_t height = data[offset + 2];
                 offset += 3;
 
-                uint8_t depth_bits = ([](uint8_t n) -> uint8_t {
+                uint8_t depth_bits = ([](uint16_t n) -> uint8_t {
                     uint8_t count = 0;
                     for (n--; n; n >>= 1) {
                         count++;
                     }
                     return count;
                 })(depth);
-                size_t bitmap_size = (width * height * depth_bits + 7) / 8;
+                size_t bitmap_size = (static_cast<size_t>(width) * height * depth_bits + 7) / 8;
 
-                if (depth < 2 || offset + bitmap_size > length) {
-                    log_->e("DecoderImpl: Data not enough for parsing DRCS");
+                if (depth < 2 || depth > 256 || width == 0 || height == 0 || bitmap_size > length - offset) {
+                    log_->e("DecoderImpl: Invalid or truncated DRCS bitmap data");
                     return false;
                 }
 
@@ -753,6 +762,10 @@ bool DecoderImpl::ParseDRCS(const uint8_t* data, size_t length, size_t byte_coun
                 [[maybe_unused]] uint8_t region_y = data[offset + 1];
                 size_t geometric_data_length = ((size_t)data[offset + 2] << 8) |
                                                ((size_t)data[offset + 3] << 0);
+                if (geometric_data_length > length - offset - 4) {
+                    log_->e("DecoderImpl: Data not enough for parsing DRCS geometric data");
+                    return false;
+                }
                 offset += 4 + geometric_data_length;
             }
         }
@@ -944,6 +957,9 @@ bool DecoderImpl::HandleESC(const uint8_t* data, size_t remain_bytes, size_t* by
                         GX_[GX_index] = iter->second;
                     bytes = 2;
                 }
+            } else {
+                // Unknown ESC sequence byte: consume 1 byte to avoid re-interpreting it as text
+                bytes = 1;
             }
             break;
     }
@@ -1017,6 +1033,8 @@ bool DecoderImpl::HandleC1(const uint8_t* data, size_t remain_bytes, size_t* byt
             }
             break;
         case C1::POL:  // Pattern Polarity Controls
+            if (remain_bytes < 2)
+                return false;
             bytes = 2;
             break;
         case C1::SSZ:  // Small Size
@@ -1054,6 +1072,8 @@ bool DecoderImpl::HandleC1(const uint8_t* data, size_t remain_bytes, size_t* byt
             bytes = 2;
             break;
         case C1::FLC:  // Flashing control
+            if (remain_bytes < 2)
+                return false;
             bytes = 2;
             break;
         case C1::CDC:  // Conceal Display Controls
@@ -1068,6 +1088,8 @@ bool DecoderImpl::HandleC1(const uint8_t* data, size_t remain_bytes, size_t* byt
             }
             break;
         case C1::WMM:  // Writing Mode Modification
+            if (remain_bytes < 2)
+                return false;
             bytes = 2;
             break;
         case C1::TIME:  // Time Controls
@@ -1135,11 +1157,17 @@ bool DecoderImpl::HandleCSI(const uint8_t* data, size_t remain_bytes, size_t* by
     while (offset < remain_bytes) {
         if (data[offset] >= 0x30 && data[offset] <= 0x39) {
             if (param_count <= 1) {
-                param2 = param2 * 10 + (data[offset] & 0x0F);
+                uint16_t digit = static_cast<uint16_t>(data[offset] & 0x0F);
+                if (param2 > (UINT16_MAX - digit) / 10) {
+                    log_->e("DecoderImpl: CSI parameter overflow");
+                    return false;
+                }
+                param2 = static_cast<uint16_t>(param2 * 10 + digit);
             }
         } else if (data[offset] == 0x20) {  // I2 / In or I
             if (param_count == 0) {
                 param1 = param2;
+                param2 = 0;
             }
             param_count++;
             break;
@@ -1149,6 +1177,9 @@ bool DecoderImpl::HandleCSI(const uint8_t* data, size_t remain_bytes, size_t* by
                 param2 = 0;
             }
             param_count++;
+        } else {
+            log_->e("DecoderImpl: Invalid byte 0x%02X in CSI sequence", data[offset]);
+            return false;
         }
         offset++;
     }
@@ -1252,6 +1283,9 @@ bool DecoderImpl::HandleCSI(const uint8_t* data, size_t remain_bytes, size_t* by
 }
 
 bool DecoderImpl::HandleGLGR(const uint8_t* data, size_t remain_bytes, size_t* bytes_processed, CodesetEntry* entry) {
+    if (!entry) {
+        return false;
+    }
     uint8_t ch = data[0] & 0x7F;
     if (ch < 0x21 || ch >= 0x7F) {
         return false;
@@ -1450,6 +1484,10 @@ bool DecoderImpl::HandleUTF8(const uint8_t* data, size_t remain_bytes, size_t* b
 }
 
 void DecoderImpl::PushCharacter(uint32_t ucs4, uint32_t pua) {
+    if (!active_pos_inited_) {
+        SetAbsoluteActivePos(0, 0);
+    }
+
     CaptionChar caption_char;
     caption_char.type = CaptionCharType::kText;
     caption_char.codepoint = ucs4;
@@ -1469,6 +1507,10 @@ void DecoderImpl::PushCharacter(uint32_t ucs4, uint32_t pua) {
 }
 
 void DecoderImpl::PushDRCSCharacter(uint32_t code, DRCS& drcs) {
+    if (!active_pos_inited_) {
+        SetAbsoluteActivePos(0, 0);
+    }
+
     CaptionChar caption_char;
 
     ApplyPendingWrap();
@@ -1617,7 +1659,7 @@ void DecoderImpl::SetAbsoluteActiveCoordinateDot(int x, int y) {
 }
 
 void DecoderImpl::MoveRelativeActivePos(int x, int y) {
-    if (active_pos_x_ < 0 || active_pos_y_ < 0) {
+    if (!active_pos_inited_ || active_pos_x_ < 0 || active_pos_y_ < 0) {
         SetAbsoluteActivePos(0, 0);
     }
 
@@ -1665,7 +1707,7 @@ void DecoderImpl::MoveRelativeActivePos(int x, int y) {
 }
 
 void DecoderImpl::MoveActivePosToNewline() {
-    if (active_pos_x_ < 0 || active_pos_y_ < 0) {
+    if (!active_pos_inited_ || active_pos_x_ < 0 || active_pos_y_ < 0) {
         SetAbsoluteActivePos(0, 0);
     }
 
