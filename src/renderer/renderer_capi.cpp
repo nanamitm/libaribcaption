@@ -22,6 +22,7 @@
 #include "aribcaption/aligned_alloc.hpp"
 #include "aribcaption/renderer.h"
 #include "aribcaption/renderer.hpp"
+#include "base/exception_helper.hpp"
 #include "renderer/renderer_impl.hpp"
 
 using namespace aribcaption;
@@ -182,11 +183,11 @@ aribcc_renderer_t* aribcc_renderer_alloc(aribcc_context_t* context) {
     if (!context) {
         return nullptr;
     }
-    try {
+    ARIBCC_TRY {
         auto ctx = reinterpret_cast<Context*>(context);
         auto impl = new(std::nothrow) RendererImpl(*ctx);
         return reinterpret_cast<aribcc_renderer_t*>(impl);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return nullptr;
     }
 }
@@ -203,12 +204,12 @@ bool aribcc_renderer_initialize(aribcc_renderer_t* renderer,
     if (!renderer) {
         return false;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         return impl->Initialize(static_cast<CaptionType>(caption_type),
                                 static_cast<FontProviderType>(font_provider_type),
                                 static_cast<TextRendererType>(text_renderer_type));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return false;
     }
 }
@@ -268,7 +269,7 @@ bool aribcc_renderer_set_default_font_family(aribcc_renderer_t* renderer,
     if (!renderer || (family_count > 0 && !font_family)) {
         return false;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         std::vector<std::string> font_families;
         font_families.reserve(family_count);
@@ -282,7 +283,7 @@ bool aribcc_renderer_set_default_font_family(aribcc_renderer_t* renderer,
         }
 
         return impl->SetDefaultFontFamily(font_families, force_default);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return false;
     }
 }
@@ -294,7 +295,7 @@ bool aribcc_renderer_set_language_specific_font_family(aribcc_renderer_t* render
     if (!renderer || (family_count > 0 && !font_family)) {
         return false;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         std::vector<std::string> font_families;
         font_families.reserve(family_count);
@@ -308,7 +309,7 @@ bool aribcc_renderer_set_language_specific_font_family(aribcc_renderer_t* render
         }
 
         return impl->SetLanguageSpecificFontFamily(language_code, font_families);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return false;
     }
 }
@@ -351,11 +352,11 @@ bool aribcc_renderer_append_caption(aribcc_renderer_t* renderer, const aribcc_ca
     if (!renderer || !caption) {
         return false;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         Caption cap = ConstructCaptionFromCAPI(caption);
         return impl->AppendCaption(std::move(cap));
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return false;
     }
 }
@@ -364,11 +365,11 @@ aribcc_render_status_t aribcc_renderer_try_render(aribcc_renderer_t* renderer, i
     if (!renderer) {
         return ARIBCC_RENDER_STATUS_ERROR;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         RenderStatus status = impl->TryRender(pts);
         return static_cast<aribcc_render_status_t>(status);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         return ARIBCC_RENDER_STATUS_ERROR;
     }
 }
@@ -382,7 +383,7 @@ aribcc_render_status_t aribcc_renderer_render(aribcc_renderer_t* renderer,
     if (!renderer || !out_result) {
         return ARIBCC_RENDER_STATUS_ERROR;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
 
         RenderResult result;
@@ -397,7 +398,7 @@ aribcc_render_status_t aribcc_renderer_render(aribcc_renderer_t* renderer,
         }
 
         return static_cast<aribcc_render_status_t>(status);
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
         aribcc_render_result_cleanup(out_result);
         memset(out_result, 0, sizeof(*out_result));
         return ARIBCC_RENDER_STATUS_ERROR;
@@ -408,10 +409,10 @@ void aribcc_renderer_flush(aribcc_renderer_t* renderer) {
     if (!renderer) {
         return;
     }
-    try {
+    ARIBCC_TRY {
         auto impl = reinterpret_cast<RendererImpl*>(renderer);
         impl->Flush();
-    } catch (...) {
+    } ARIBCC_CATCH_ALL {
     }
 }
 
