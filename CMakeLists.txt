@@ -130,7 +130,7 @@ if(ARIBCC_USE_FREETYPE AND (NOT ARIBCC_USE_EMBEDDED_FREETYPE))
     endif()
 endif()
 
-if(ARIBCC_USE_EMBEDDED_FREETYPE)
+if(NOT ARIBCC_NO_RENDERER AND ARIBCC_USE_EMBEDDED_FREETYPE)
     set(ARIBCC_USE_FREETYPE ON CACHE BOOL "Enable Freetype by ARIBCC_USE_EMBEDDED_FREETYPE" FORCE)
     message(STATUS "Use static-linked embedded FreeType library")
     import_embedded_freetype()
@@ -453,6 +453,8 @@ configure_package_config_file(
     ${CMAKE_CURRENT_BINARY_DIR}/aribcaption-config.cmake
     INSTALL_DESTINATION
         ${CMAKE_INSTALL_LIBDIR}/cmake/aribcaption
+    PATH_VARS
+        CMAKE_INSTALL_INCLUDEDIR
 )
 
 write_basic_package_version_file(
