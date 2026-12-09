@@ -100,15 +100,14 @@ ALWAYS_INLINE uint32_t BlendColor(uint32_t bg_color, uint32_t fg_color) {
 // out_rgb = foreground_rgb + background_rgb * (1 - foreground_alpha)
 ALWAYS_INLINE uint32_t BlendColor_PremultipliedSrc(uint32_t bg_color, uint32_t fg_color) {
     //        memory_order_RGBA   = 0xAABBGGRR
-    constexpr uint32_t mask_b_r   = 0x00FF00FF;
-    constexpr uint32_t mask_a_g   = 0xFF00FF00;
-
     uint32_t bg_weight = BackgroundWeightOf(fg_color >> 24);
 
-    uint32_t b_r = (fg_color & mask_b_r) + (((bg_color & mask_b_r) * bg_weight) >> 8);
-    uint32_t a_g = (fg_color & mask_a_g) + (((bg_color & mask_a_g) >> 8) * bg_weight);
+    uint32_t out_r = std::min<uint32_t>(255, (fg_color & 0xFF) + (((bg_color & 0xFF) * bg_weight) >> 8));
+    uint32_t out_g = std::min<uint32_t>(255, ((fg_color >> 8) & 0xFF) + ((((bg_color >> 8) & 0xFF) * bg_weight) >> 8));
+    uint32_t out_b = std::min<uint32_t>(255, ((fg_color >> 16) & 0xFF) + ((((bg_color >> 16) & 0xFF) * bg_weight) >> 8));
+    uint32_t out_a = std::min<uint32_t>(255, (fg_color >> 24) + (((bg_color >> 24) * bg_weight) >> 8));
 
-    return (b_r & mask_b_r) | (a_g & mask_a_g);
+    return out_r | (out_g << 8) | (out_b << 16) | (out_a << 24);
 }
 
 struct alignas(8) UnpremultiplyFactors {

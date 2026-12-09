@@ -48,7 +48,7 @@ bool DRCSRenderer::DrawDRCS(const DRCS& drcs, CharStyle style, ColorRGBA color, 
     Canvas canvas(target_bmp);
 
     // Draw stroke (border) if needed
-    if (style & CharStyle::kCharStyleStroke) {
+    if ((style & CharStyle::kCharStyleStroke) && stroke_width > 0) {
         Bitmap stroke_bitmap = DRCSToColoredBitmap(drcs, target_width, target_height, stroke_color);
 
         canvas.DrawBitmap(stroke_bitmap, target_x - stroke_width, target_y);

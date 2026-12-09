@@ -22,6 +22,7 @@
 #include <xmmintrin.h>  // SSE
 #include <emmintrin.h>  // SSE2
 #include <algorithm>
+#include <cstring>
 #include "renderer/alphablend_generic.hpp"
 
 // Workaround Windows.h (minwindef.h) max/min macro definitions
@@ -41,7 +42,7 @@ namespace x86 {
 
 ALWAYS_INLINE void FillLine_SSE2(ColorRGBA* __restrict dest, ColorRGBA color, size_t width) {
     if (uint32_t unaligned_prefix_pixels = (reinterpret_cast<uintptr_t>(dest) % 16) / 4) {
-        uint32_t unaligned_pixels = std::min(static_cast<uint32_t>(width), 4 - unaligned_prefix_pixels);
+        uint32_t unaligned_pixels = static_cast<uint32_t>(std::min<size_t>(width, 4 - unaligned_prefix_pixels));
         FillLine_Generic(dest, color, unaligned_pixels);
         dest += unaligned_pixels;
         width -= unaligned_pixels;
@@ -80,7 +81,9 @@ ALWAYS_INLINE void FillLineWithAlphas_SSE2(ColorRGBA* __restrict dest,
     __m128i color4_alpha = _mm_srli_epi32(_mm_and_si128(color4, mask_0xff000000), 8);
 
     for (size_t i = 0; i < width; i += 4, dest += 4, src += 4) {
-        __m128i alpha4 = _mm_cvtsi32_si128(*reinterpret_cast<const int*>(src));
+        int32_t alpha_packed = 0;
+        std::memcpy(&alpha_packed, src, sizeof(alpha_packed));
+        __m128i alpha4 = _mm_cvtsi32_si128(alpha_packed);
         alpha4 = _mm_unpacklo_epi8(alpha4, _mm_setzero_si128());
         alpha4 = _mm_unpacklo_epi8(alpha4, _mm_setzero_si128());
         alpha4 = _mm_slli_epi32(alpha4, 16);
@@ -120,7 +123,7 @@ ALWAYS_INLINE void BlendColorToLine_SSE2(ColorRGBA* __restrict dest, ColorRGBA c
     __m128i weighted_src_a_g = _mm_mullo_epi16(_mm_or_si128(src_g, mask_0x00ff0000), src_weight);
 
     if (uint32_t unaligned_prefix_pixels = (reinterpret_cast<uintptr_t>(dest) % 16) / 4) {
-        uint32_t unaligned_pixels = std::min(static_cast<uint32_t>(width), 4 - unaligned_prefix_pixels);
+        uint32_t unaligned_pixels = static_cast<uint32_t>(std::min<size_t>(width, 4 - unaligned_prefix_pixels));
 
         for (uint32_t i = 0; i < unaligned_pixels; i++) {
             __m128i dst = _mm_cvtsi32_si128(static_cast<int>(dest[i].u32));
