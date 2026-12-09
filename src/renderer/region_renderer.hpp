@@ -110,6 +110,7 @@ private:
     bool replace_drcs_ = true;
     bool force_stroke_text_ = false;
     bool force_no_background_ = false;
+    bool replace_msz_halfwidth_glyph_ = true;
 
     float x_magnification_ = 0.0f;
     float y_magnification_ = 0.0f;

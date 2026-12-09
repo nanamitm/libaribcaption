@@ -75,6 +75,7 @@ private:
     Context& context_;
     std::shared_ptr<Logger> log_;
 
+    bool initialized_ = false;
     CaptionType expected_caption_type_ = CaptionType::kDefault;
 
     // iso639_language_code => FontFamily
