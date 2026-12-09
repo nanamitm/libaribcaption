@@ -73,7 +73,7 @@ Bitmap::Bitmap(int width, int height, PixelFormat pixel_format) :
     }
 
     size_t height_sz = static_cast<size_t>(height);
-    if (row_bytes > std::numeric_limits<size_t>::max() / height_sz) {
+    if (row_bytes > static_cast<size_t>(std::numeric_limits<int>::max()) / height_sz) {
         return;
     }
 
