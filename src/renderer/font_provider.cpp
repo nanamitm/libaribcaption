@@ -17,6 +17,7 @@
  */
 
 #include <memory>
+#include <fstream>
 #include "aribcc_config.h"
 #include "renderer/font_provider.hpp"
 
@@ -40,10 +41,41 @@
     #include "renderer/font_provider_gdi.hpp"
 #endif
 
+#if defined(ARIBCC_USE_FONT_FILES)
+// The FreeType renderer opens and validates this file and handles the configured
+// fallback list. No host OS font APIs are available in the browser sandbox.
 namespace aribcaption {
+class FontProviderFiles final : public FontProvider {
+public:
+    FontProviderType GetType() override { return FontProviderType::kFontFile; }
+    bool Initialize() override { return true; }
+    void SetLanguage(uint32_t) override {}
+    Result<FontfaceInfo, FontProviderError> GetFontFace(const std::string& path) override;
+};
+}
+#endif
+
+namespace aribcaption {
+
+#if defined(ARIBCC_USE_FONT_FILES)
+auto FontProviderFiles::GetFontFace(const std::string& path) -> Result<FontfaceInfo, FontProviderError> {
+    if (path.empty() || !std::ifstream(path, std::ios::binary).good()) {
+        return Err(FontProviderError::kFontNotFound);
+    }
+    FontfaceInfo face;
+    face.family_name = path;
+    face.filename = path;
+    face.provider_type = FontProviderType::kFontFile;
+    return Ok(std::move(face));
+}
+#endif
 
 std::unique_ptr<FontProvider> FontProvider::Create(FontProviderType type, Context& context) {
     switch (type) {
+#if defined(ARIBCC_USE_FONT_FILES)
+        case FontProviderType::kFontFile:
+            return std::make_unique<FontProviderFiles>();
+#endif
 #if defined(ARIBCC_USE_CORETEXT)
         case FontProviderType::kCoreText:
             return std::make_unique<FontProviderCoreText>(context);
@@ -81,6 +113,8 @@ std::unique_ptr<FontProvider> FontProvider::Create(FontProviderType type, Contex
             return std::make_unique<FontProviderAndroid>(context);
 #elif defined(ARIBCC_USE_FONTCONFIG)
             return std::make_unique<FontProviderFontconfig>(context);
+#elif defined(ARIBCC_USE_FONT_FILES)
+            return std::make_unique<FontProviderFiles>();
 #else
             static_assert(false, "No available auto-select FontProvider!");
 #endif

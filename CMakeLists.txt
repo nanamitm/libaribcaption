@@ -59,6 +59,10 @@ option(ARIBCC_NO_RENDERER "Disable Renderer" OFF)
 if(ARIBCC_NO_RENDERER)
     # Renderer is disabled
     message(STATUS "Renderer has been disabled by ARIBCC_NO_RENDERER")
+elseif(EMSCRIPTEN)
+    option(ARIBCC_USE_FONT_FILES "Use explicit font file paths" ON)
+    option(ARIBCC_USE_FREETYPE "Enable FreeType text rendering backend" ON)
+    option(ARIBCC_USE_EMBEDDED_FREETYPE "Use embedded FreeType" ON)
 elseif(WIN32)
     # Windows, use DirectWrite by default
     option(ARIBCC_USE_DIRECTWRITE "Enable DirectWrite text rendering backend" ON)
@@ -75,6 +79,8 @@ else()
     option(ARIBCC_USE_FONTCONFIG "Enable Fontconfig font provider" ON)
     option(ARIBCC_USE_FREETYPE "Enable FreeType text rendering backend" ON)
 endif()
+
+option(ARIBCC_USE_FONT_FILES "Use explicit font file paths" OFF)
 
 option(ARIBCC_USE_EMBEDDED_FREETYPE "Use embedded FreeType instead of find_package from system" OFF)
 
@@ -312,7 +318,7 @@ if(ARIBCC_NO_RTTI)
 endif()
 
 # Enable necessary SSE instruction sets for x86/x64 build on gcc/clang
-if(CMAKE_CXX_COMPILER_ID MATCHES "(GNU|Clang)" AND CMAKE_SYSTEM_PROCESSOR MATCHES "(x86|X86|x64|X64|amd64|AMD64|i386|i686)")
+if(NOT EMSCRIPTEN AND CMAKE_CXX_COMPILER_ID MATCHES "(GNU|Clang)" AND CMAKE_SYSTEM_PROCESSOR MATCHES "(x86|X86|x64|X64|amd64|AMD64|i386|i686)")
     target_compile_options(aribcaption
         PRIVATE
             -msse
@@ -530,3 +536,15 @@ set(CPACK_SOURCE_IGNORE_FILES
 )
 
 include(CPack)
+
+# Optional ES module for browsers, workers and Node.js.
+option(ARIBCC_BUILD_WASM "Build JavaScript/WebAssembly bindings" ${EMSCRIPTEN})
+if(ARIBCC_BUILD_WASM)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "ARIBCC_BUILD_WASM requires the Emscripten toolchain (emcmake)")
+    endif()
+    if(NOT ARIBCC_NO_RENDERER AND (NOT ARIBCC_USE_FONT_FILES OR NOT ARIBCC_USE_FREETYPE))
+        message(FATAL_ERROR "WASM rendering requires ARIBCC_USE_FONT_FILES and ARIBCC_USE_FREETYPE")
+    endif()
+    add_subdirectory(wasm)
+endif()

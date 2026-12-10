@@ -1,0 +1,74 @@
+name: Deploy WASM demo to GitHub Pages
+
+on:
+  push:
+    branches: [master, feature/browser-wasm]
+    paths:
+      - '.github/workflows/pages.yml'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'include/**'
+      - 'src/**'
+      - 'test/sample_data/**'
+      - 'wasm/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'nanamitm/libaribcaption'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Emscripten and test fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build fonts-noto-cjk
+          git clone --depth 1 --branch 4.0.7 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.7
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.7
+      - name: Build and verify WebAssembly
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --target aribcaption_wasm -j 2
+          node wasm/test.mjs build-wasm/wasm /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+      - name: Package static site
+        run: |
+          mkdir -p _site
+          cp build-wasm/wasm/demo.html _site/index.html
+          cp build-wasm/wasm/aribcaption.mjs build-wasm/wasm/aribcaption.d.mts _site/
+          cp build-wasm/wasm/aribcaption_wasm.mjs build-wasm/wasm/aribcaption_wasm.wasm _site/
+          cp LICENSE _site/LICENSE.libaribcaption.txt
+          cp build-wasm/_deps/freetype-src/docs/FTL.TXT _site/LICENSE.FreeType.txt
+          cp build-wasm/_deps/freetype-src/LICENSE.TXT _site/FreeType-LICENSES.txt
+          printf '%s\n' 'This software is based in part on the work of the FreeType Team.' > _site/THIRD-PARTY.txt
+          touch _site/.nojekyll
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

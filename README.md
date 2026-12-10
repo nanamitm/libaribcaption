@@ -193,3 +193,7 @@ libaribcaption is heavily inspired by the following projects:
 [aribb24.js](https://github.com/monyone/aribb24.js)
 
 [TVCaptionMod2](https://github.com/xtne6f/TVCaptionMod2)
+
+## WebAssembly
+
+For the browser / Node.js build, JavaScript API and caption demo, see [wasm/README.md](wasm/README.md).

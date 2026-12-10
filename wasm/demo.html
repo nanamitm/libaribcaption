@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>libaribcaption WASM 字幕検証</title>
+<style>
+body { font: 16px sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; }
+label { display: block; margin: 1rem 0; }
+canvas { width: 100%; background: #26384b; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>libaribcaption WASM 字幕検証</h1>
+<p>日本語対応の TTF / OTF / TTC と、字幕PESペイロード（0x80 / 0x81から始まるデータ）を選択してください。
+ファイルはブラウザー内で処理されます。TSファイルやPESヘッダー付きデータは入力できません。</p>
+<label>フォント（複数指定でフォールバック） <input id="font" type="file" multiple accept=".ttf,.otf,.ttc"></label>
+<label>字幕ペイロード <input id="payload" type="file"></label>
+<label>字幕種別 <select id="type"><option value="128">字幕</option><option value="129">文字スーパー</option></select></label>
+<button id="initialize">初期化 / リセット</button>
+<button id="decode" disabled>デコード・表示</button>
+<label>再生時刻（ms） <input id="time" type="number" value="0" min="0" step="100"></label>
+<canvas id="screen" width="960" height="540"></canvas>
+<pre id="status">フォントを選択して初期化してください。</pre>
+<script type="module">
+import { createCaptionEngine, paintCaption } from './aribcaption.mjs';
+const $ = id => document.getElementById(id);
+let engine;
+const report = error => { $('status').textContent = String(error?.stack || error); };
+function render() {
+  if (engine) paintCaption($('screen').getContext('2d'), engine.render(Number($('time').value), 960, 540));
+}
+$('initialize').onclick = async () => {
+  $('initialize').disabled = true;
+  $('decode').disabled = true;
+  engine?.destroy(); engine = undefined;
+  $('screen').getContext('2d').clearRect(0, 0, 960, 540);
+  try {
+    const fonts = await Promise.all([...$('font').files].map(async f => new Uint8Array(await f.arrayBuffer())));
+    engine = await createCaptionEngine({ fonts, type: Number($('type').value) });
+    $('status').textContent = '準備完了。管理データがある場合は、本文より先に読み込んでください。';
+    $('decode').disabled = false;
+  } catch (error) { report(error); }
+  finally { $('initialize').disabled = false; }
+};
+$('decode').onclick = async () => {
+  try {
+    const file = $('payload').files[0];
+    if (!file) throw new Error('字幕ペイロードを選択してください。');
+    const result = engine.decode(new Uint8Array(await file.arrayBuffer()), Number($('time').value));
+    $('status').textContent = JSON.stringify(result, (k, v) => k === 'pixels' ? `[${v.length} bytes]` : v, 2);
+    render();
+  } catch (error) { report(error); }
+};
+$('time').oninput = () => { try { render(); } catch (error) { report(error); } };
+addEventListener('pagehide', () => engine?.destroy());
+</script>
+</html>

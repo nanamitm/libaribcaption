@@ -72,6 +72,10 @@ enum class FontProviderType {
      */
     kGDI = 5,
 #endif
+#if defined(ARIBCC_USE_FONT_FILES)
+    /** Font names are file paths; uses face zero. No OS font lookup. */
+    kFontFile = 6,
+#endif
 };
 
 /**
