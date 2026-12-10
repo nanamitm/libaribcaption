@@ -389,7 +389,7 @@ public:
     ComPtr<ID2D1RenderTarget> d2d_render_target;
 };
 
-auto TextRendererDirectWrite::BeginDraw(Bitmap& target_bmp) -> TextRenderContext {
+auto TextRendererDirectWrite::BeginDraw(Bitmap& target_bmp) -> std::optional<TextRenderContext> {
     auto priv = std::make_unique<TextRenderContextPrivateDirectWrite>();
     // Create WIC bitmap
     HRESULT hr = wic_factory_->CreateBitmap(static_cast<UINT>(target_bmp.width()),
@@ -399,14 +399,14 @@ auto TextRendererDirectWrite::BeginDraw(Bitmap& target_bmp) -> TextRenderContext
                                             &priv->wic_bitmap);
     if (FAILED(hr)) {
         log_->e("TextRendererDirectWrite: Allocate IWICBitmap failed");
-        return TextRenderContext(target_bmp);
+        return std::nullopt;
     }
 
     // Create WIC-target Direct2D render target
     priv->d2d_render_target = CreateWICRenderTarget(priv->wic_bitmap.Get());
     if (!priv->d2d_render_target) {
         log_->e("TextRendererDirectWrite: Create WIC ID2D1RenderTarget failed");
-        return TextRenderContext(target_bmp);
+        return std::nullopt;
     }
 
     priv->d2d_render_target->BeginDraw();
@@ -445,7 +445,8 @@ auto TextRendererDirectWrite::DrawChar(TextRenderContext& render_ctx, int target
                                        float stroke_width, int char_width, int char_height, float aspect_ratio,
                                        std::optional<UnderlineInfo> underline_info,
                                        TextRenderFallbackPolicy fallback_policy) -> TextRenderStatus {
-    if (!render_ctx.GetPrivate()) {
+    auto render_ctx_priv = static_cast<TextRenderContextPrivateDirectWrite*>(render_ctx.GetPrivate());
+    if (!render_ctx_priv || !render_ctx_priv->d2d_render_target) {
         log_->e("TextRendererDirectWrite: Invalid TextRenderContext, BeginDraw() failed or not called");
         return TextRenderStatus::kOtherError;
     }
