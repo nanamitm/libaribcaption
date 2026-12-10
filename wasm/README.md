@@ -107,3 +107,18 @@ rendering, and writes `build-wasm/browser-demo.png`. TypeScript declarations are
 included alongside the JavaScript wrapper. The WebAssembly GitHub Actions workflow
 runs both module configurations and the browser test; local results do not imply
 that the remote workflow has run.
+
+## GitHub Pages
+
+The public demo is hosted at https://nanamitm.github.io/libaribcaption/ .
+`.github/workflows/pages.yml` builds and tests the WASM module and publishes only
+the static demo, JS/WASM modules and license notices. Pushes to `master` or
+`feature/browser-wasm` affecting the demo trigger deployment; manual dispatch is
+also available. The repository Pages build source must be set to GitHub Actions.
+Font files and user-selected caption data are not included in the published site.
+
+To run the browser integration test against the deployed site instead of localhost:
+
+```sh
+ARIBCC_DEMO_URL=https://nanamitm.github.io/libaribcaption/ node wasm/test-browser.mjs build-wasm/wasm /path/to/JapaneseFont.ttf
+```

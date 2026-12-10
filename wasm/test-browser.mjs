@@ -29,7 +29,7 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  await page.goto(`http://127.0.0.1:${server.address().port}/demo.html`);
+  await page.goto(process.env.ARIBCC_DEMO_URL || `http://127.0.0.1:${server.address().port}/demo.html`);
   await page.locator('#font').setInputFiles(process.argv[3]);
   await page.locator('#payload').setInputFiles({ name: 'caption.bin', mimeType: 'application/octet-stream', buffer: payload });
   await page.locator('#initialize').click();
