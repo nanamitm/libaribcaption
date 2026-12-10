@@ -77,11 +77,11 @@ public:
     ScopedCFRef<CGContextRef> cg_context;
 };
 
-auto TextRendererCoreText::BeginDraw(Bitmap& target_bmp) -> TextRenderContext {
+auto TextRendererCoreText::BeginDraw(Bitmap& target_bmp) -> std::optional<TextRenderContext> {
     ScopedCFRef<CGContextRef> ctx = CreateBitmapTargetCGContext(target_bmp);
     if (!ctx) {
         log_->e("TextRendererCoreText: CreateBitmapTargetCGContext() failed");
-        return TextRenderContext{target_bmp};
+        return std::nullopt;
     }
 
     CGContextSetShouldAntialias(ctx.get(), true);
@@ -113,7 +113,8 @@ auto TextRendererCoreText::DrawChar(TextRenderContext& render_ctx, int target_x,
                                     float stroke_width, int char_width, int char_height, float aspect_ratio,
                                     std::optional<UnderlineInfo> underline_info,
                                     TextRenderFallbackPolicy fallback_policy) -> TextRenderStatus {
-    if (!render_ctx.GetPrivate()) {
+    auto render_ctx_priv = static_cast<TextRenderContextPrivateCoreText*>(render_ctx.GetPrivate());
+    if (!render_ctx_priv || !render_ctx_priv->cg_context) {
         log_->e("TextRendererCoreText: Invalid TextRenderContext, BeginDraw() failed or not called");
         return TextRenderStatus::kOtherError;
     }
@@ -234,7 +235,6 @@ auto TextRendererCoreText::DrawChar(TextRenderContext& render_ctx, int target_x,
     CGFloat underline_pos = CTFontGetUnderlinePosition(ctfont);
     CGFloat underline_thickness = CTFontGetUnderlineThickness(ctfont);
 
-    auto render_ctx_priv = static_cast<TextRenderContextPrivateCoreText*>(render_ctx.GetPrivate());
     const ScopedCFRef<CGContextRef>& ctx = render_ctx_priv->cg_context;
 
     CGContextSaveGState(ctx.get());
@@ -579,6 +579,9 @@ auto TextRendererCoreText::RGBAToCGColor(ColorRGBA rgba) -> ScopedCFRef<CGColorR
 auto TextRendererCoreText::CreateBitmapTargetCGContext(Bitmap& bitmap) -> ScopedCFRef<CGContextRef> {
     size_t bits_per_component = 8;
     ScopedCFRef<CGColorSpaceRef> space(CGColorSpaceCreateDeviceRGB());
+    if (!space) {
+        return {};
+    }
     uint32_t bitmap_info = kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
 
     ScopedCFRef<CGContextRef> cgctx(CGBitmapContextCreate(bitmap.data(),
