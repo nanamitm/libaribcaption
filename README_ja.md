@@ -192,3 +192,7 @@ libaribcaption は以下のプロジェクトからインスピレーション�
 [aribb24.js](https://github.com/monyone/aribb24.js)
 
 [TVCaptionMod2](https://github.com/xtne6f/TVCaptionMod2)
+
+## WebAssembly
+
+ブラウザー / Node.js 向けのビルド手順、JavaScript API、字幕検証ページは [wasm/README.md](wasm/README.md) を参照してください。

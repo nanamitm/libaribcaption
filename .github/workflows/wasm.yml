@@ -1,0 +1,36 @@
+name: WebAssembly
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools and test fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build fonts-noto-cjk
+          git clone --depth 1 --branch 4.0.7 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.7
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.7
+      - name: Build and test renderer and decoder-only modules
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --target aribcaption_wasm -j 2
+          node wasm/test.mjs build-wasm/wasm /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+          emcmake cmake -S . -B build-wasm-decoder -G Ninja -DCMAKE_BUILD_TYPE=Release -DARIBCC_NO_RENDERER=ON
+          cmake --build build-wasm-decoder --target aribcaption_wasm -j 2
+          node wasm/test.mjs build-wasm-decoder/wasm
+      - name: Verify browser Canvas and Worker rendering
+        run: |
+          npm install --prefix build-wasm/browser-tools playwright@1.58.2 --no-save --package-lock=false
+          build-wasm/browser-tools/node_modules/.bin/playwright install --with-deps chromium
+          node wasm/test-browser.mjs build-wasm/wasm /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc

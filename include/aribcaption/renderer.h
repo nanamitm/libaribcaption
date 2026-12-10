@@ -73,7 +73,11 @@ typedef enum aribcc_fontprovider_type_t {
     /**
      * FontProvder based on Win32 GDI API. Available on Windows 2000+.
      */
-    ARIBCC_FONTPROVIDER_TYPE_GDI = 5
+    ARIBCC_FONTPROVIDER_TYPE_GDI = 5,
+#endif
+#if defined(ARIBCC_USE_FONT_FILES)
+    /** Font names are file paths; uses face zero. No OS font lookup. */
+    ARIBCC_FONTPROVIDER_TYPE_FONTFILE = 6,
 #endif
 } aribcc_fontprovider_type_t;
 
